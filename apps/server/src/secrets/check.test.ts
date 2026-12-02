@@ -254,6 +254,34 @@ test('сеть', async () => {
   expect(JSON.stringify(reply)).not.toContain(MARKER)
 })
 
+test('без content-length тело обрывается на 256 КиБ', async () => {
+  let pulled = 0
+  const chunk = 32 * 1024
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulled += chunk
+      controller.enqueue(new Uint8Array(chunk))
+      if (pulled >= 1024 * 1024) {
+        controller.close()
+      }
+    },
+  })
+  const response = new Response(stream, { status: 200, headers: { 'content-type': 'application/json' } })
+  expect(response.headers.get('content-length')).toBeNull()
+  const fetchSpy = vi.fn(async () => response)
+  useOsSecretReader(async () => MARKER)
+  const reply = await checkSecret({ name: 'DEEPSEEK_API_KEY' }, {
+    env: {},
+    fetchImpl: fetchSpy,
+    lookup: publicLookup(),
+  })
+  expect(reply).toEqual({ status: 200, body: { ok: true, models: [], source: 'fallback' } })
+  expect(pulled).toBeGreaterThan(256 * 1024)
+  // Поток может отдать ещё один кусок, пока cancel доходит до источника. Мегабайт целиком не читаем.
+  expect(pulled).toBeLessThanOrEqual(256 * 1024 + chunk * 2)
+  expect(JSON.stringify(reply)).not.toContain(MARKER)
+})
+
 test('ключ принят, списка нет — фолбэк без тела ошибки', async () => {
   const logs = logsOf()
   const fetchSpy = vi.fn(async () => modelsResponse({ error: { message: MARKER } }))

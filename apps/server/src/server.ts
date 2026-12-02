@@ -355,7 +355,7 @@ export function createApp(options?: AppOptions): Hono<{ Bindings: HttpBindings }
 
   app.get('/api/chat', (c) => {
     c.header('Cache-Control', 'no-store')
-    const sent = readBotChat(root, options, c.req.query('bot') ?? '')
+    const sent = readBotChat(root, options, c.req.query('bot') ?? '', c.req.query('project') ?? '', c.req.query('chat') ?? '')
     return c.json(sent.body, sent.status)
   })
 

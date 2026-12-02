@@ -8,7 +8,7 @@
 import { isApiBot } from '@tinybots/schema'
 import { loadConfigAt, resolveDataDir, selectConfigRequest } from '../config/load.js'
 import type { LaunchOptions } from '../launcher/view.js'
-import { readChat, usageLabel } from './store.js'
+import { chatLogPath, readChat, usageLabel } from './store.js'
 import { deliverBrief, deliverChat, type TurnDeps, type TurnResult } from './turn.js'
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/
@@ -46,7 +46,13 @@ function field(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
-export function readBotChat(root: string, options: LaunchOptions | undefined, botId: string): HttpReply {
+export function readBotChat(
+  root: string,
+  options: LaunchOptions | undefined,
+  botId: string,
+  projectId: string,
+  chatId: string,
+): HttpReply {
   if (!SLUG.test(botId)) {
     return { status: 404, body: { ok: false, error: 'not_found', message: 'Бот не найден.' } }
   }
@@ -65,7 +71,10 @@ export function readBotChat(root: string, options: LaunchOptions | undefined, bo
   if (!isApiBot(bot)) {
     return { status: 422, body: { ok: false, error: 'grok', message: 'У этого бота чат открывается ссылкой grokbot.' } }
   }
-  const history = readChat(dataDir.dir, bot.id)
+  const scope = { botId: bot.id, projectId, chatId }
+  const history = chatLogPath(dataDir.dir, scope)
+    ? readChat(dataDir.dir, scope)
+    : { messages: [], broken: false }
   return {
     status: 200,
     body: {

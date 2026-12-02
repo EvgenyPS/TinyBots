@@ -173,7 +173,7 @@ test('H3, H9 и H11: бриф и чат идут в мок, script остаёт�
     await page.getByTestId('api-chat-input').fill('ещё строка')
     await page.getByTestId('api-chat-send').click()
     await expect.poll(() => models).toEqual(['deepseek-chat', 'deepseek-chat', 'qwen-plus'])
-    const history = readFileSync(path.join(dir, 'chats', 'nora.json'), 'utf8')
+    const history = readFileSync(path.join(dir, 'chats', 'nora', 'demo-keys', 'build.json'), 'utf8')
     expect(history.includes(KEY)).toBe(false)
     const logs = server.logs()
     expect(logs.includes(KEY)).toBe(false)

@@ -10,6 +10,7 @@
 ## Контракт файлов (data_dir)
 `tasks/<task_id>.yaml` — пишет главный бот:
 `id, project, chat, assignee, goal, inputs[] (пути/SHA/PR), output, done_when, out_of_scope, reply_limit, due, status(new|working|review|done|blocked), updated_at` — поля = формат задачи ревизора (≤ 8 строк).
+`chats/<bot_id>/<project_id>/<chat_id>.json` — переписка пульта с этим ботом в этом чате. Не больше 100 сообщений. Ход по задаче этот файл в запрос модели не подставляет, в него бриф всё же дописывается. Прежний `chats/<bot_id>.json` не читается и не удаляется.
 `status/<bot_id>.json` — пишет только бот-исполнитель (отчёт по протоколу тимлида):
 `task_id, state(working|blocked|done), links[], verified, not_done, risks? (необяз., идёт в окно мержа), question_to_owner, updated_at` — поля = формат сдачи ревизора (≤ 6 строк).
 `merge_requests/<project>-<pr>.json` — пишет главный: `project, pr_url, head_sha, tasks[], checks(green|red), summary(≤3 строки), state, history[{state,at,by,why}]` (модель §4.4 + head_sha).

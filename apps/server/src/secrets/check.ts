@@ -216,17 +216,38 @@ function readModels(payload: unknown, key: string): string[] | null {
   return models
 }
 
+/** Читаем поток и обрываем, как только набралось больше 256 КиБ. Content-Length для этого не нужен. */
 async function readBody(response: Response): Promise<string | null> {
   const declared = response.headers.get('content-length')
   if (declared !== null && /^\d+$/.test(declared) && Number(declared) > BODY_LIMIT) {
     await response.body?.cancel().catch(() => undefined)
     return null
   }
-  const text = await response.text()
-  if (Buffer.byteLength(text) > BODY_LIMIT) {
-    return null
+  const reader = response.body?.getReader()
+  if (!reader) {
+    return ''
   }
-  return text
+  const chunks: Buffer[] = []
+  let total = 0
+  try {
+    while (true) {
+      const step = await reader.read()
+      if (step.done) {
+        break
+      }
+      const chunk = Buffer.from(step.value)
+      total += chunk.length
+      if (total > BODY_LIMIT) {
+        await reader.cancel().catch(() => undefined)
+        return null
+      }
+      chunks.push(chunk)
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined)
+    throw error
+  }
+  return Buffer.concat(chunks).toString('utf8')
 }
 
 export async function checkSecret(payload: unknown, deps: CheckDeps = {}): Promise<SecretCheckReply> {

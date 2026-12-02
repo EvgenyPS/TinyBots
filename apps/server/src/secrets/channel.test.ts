@@ -579,7 +579,7 @@ test('значение и ссылка не оседают в промпте, о
     expect(brief.reply.includes(`{{secret:${NAME}}}`)).toBe(false)
     expect(brief.text?.includes(VALUE)).toBe(false)
   }
-  const chat = readFileSync(path.join(dir, 'chats', 'nora.json'), 'utf8')
+  const chat = readFileSync(path.join(dir, 'chats', 'nora', 'demo-keys', 'build.json'), 'utf8')
   const note = readFileSync(path.join(dir, 'status', 'nora.json'), 'utf8')
   expect(chat.includes(VALUE)).toBe(false)
   expect(chat.includes(`{{secret:${NAME}}}`)).toBe(false)
@@ -602,8 +602,8 @@ test('значение и ссылка не оседают в промпте, о
   })
   expect(proposed).toEqual({ ok: false, error: 'секрет в предложении' })
 
-  await writeChat(dir, 'nora', [{ role: 'assistant', text: `${VALUE} {{secret:${NAME}}}`, at: '2026-11-26T12:00:00.000Z' }], new Date())
-  expect(readFileSync(path.join(dir, 'chats', 'nora.json'), 'utf8').includes(VALUE)).toBe(false)
+  await writeChat(dir, { botId: 'nora', projectId: 'demo-keys', chatId: 'build' }, [{ role: 'assistant', text: `${VALUE} {{secret:${NAME}}}`, at: '2026-11-26T12:00:00.000Z' }], new Date())
+  expect(readFileSync(path.join(dir, 'chats', 'nora', 'demo-keys', 'build.json'), 'utf8').includes(VALUE)).toBe(false)
   await writeNote(dir, 'mira', {
     schema_version: 1,
     updated_at: '2026-11-26T12:00:00.000Z',
