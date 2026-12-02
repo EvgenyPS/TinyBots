@@ -7,12 +7,13 @@
  * Пробуждение — отправка брифа. Счётчик на диске, четвёртый ход при лимите 3 до модели не доходит.
  */
 
-import { isApiBot, type ApiBot, type ChatMessage, type LauncherConfig } from '@tinybots/schema'
+import { clampContextLimit, isApiBot, type ApiBot, type ChatMessage, type LauncherConfig } from '@tinybots/schema'
 import { composeBrief } from '../briefs/compose.js'
 import type { LeadBot } from '../briefs/lead.js'
 import { loadConfigAt, resolveDataDir, selectConfigRequest, type ConfigFailure } from '../config/load.js'
 import type { LaunchOptions } from '../launcher/view.js'
 import { completeChat, type LlmResult } from './client.js'
+import { buildModelMessages } from './context.js'
 import { openTools } from '../tools/access.js'
 import { runToolLoop } from '../tools/loop.js'
 import { redact } from '../redact.js'
@@ -26,7 +27,9 @@ import {
   addUsage,
   blockTask,
   parseNote,
+  chatLogPath,
   readChat,
+  type ChatScope,
   readTask,
   readWakeCount,
   usageLabel,
@@ -73,6 +76,15 @@ function botsOf(config: LauncherConfig): LeadBot[] {
     grok_id: 'grok_id' in bot ? bot.grok_id ?? null : null,
     transport: isApiBot(bot) ? 'api' : 'grok',
   }))
+}
+
+/** Тройка из конфига. Пустой или кривой id не открывает общий файл бота. */
+function threadOf(botId: string, projectId: string | undefined, chatId: string | undefined): ChatScope | null {
+  if (!projectId || !chatId) {
+    return null
+  }
+  const scope = { botId, projectId, chatId }
+  return chatLogPath('.', scope) ? scope : null
 }
 
 function fail(error: string, message: string, status: TurnFail['status']): TurnFail {
@@ -171,6 +183,11 @@ async function speak(
     replyLimit,
     secrets: visible,
   })
+  const thread = scope ? threadOf(bot.id, scope.projectId, scope.chatId) : null
+  // Ход по задаче — только бриф. Чужой проект и чужой чат сюда не подмешиваются.
+  const history = thread && scope && !scope.taskId ? readChat(scope.dataDir, thread).messages : []
+  const limit = clampContextLimit(bot.provider, bot.model, bot.context_limit ?? 65_536)
+  const messages = buildModelMessages({ system, history, user, limit })
   const channel = scope && visible.length > 0
     ? {
       definition: httpToolDefinition(visible),
@@ -205,6 +222,7 @@ async function speak(
       model: bot.model,
       system,
       user,
+      messages,
       fetchImpl: deps.fetchImpl,
       lookup: deps.lookup,
       sleep: deps.sleep,
@@ -217,6 +235,8 @@ async function speak(
     model: bot.model,
     system,
     user,
+    messages,
+    contextLimit: limit,
     ctx: gate && gate.ok ? gate.ctx : undefined,
     offerPropose: gate && gate.ok ? gate.offerPropose : false,
     channel: channel ?? undefined,
@@ -279,20 +299,23 @@ export async function deliverChat(input: {
     }
     const reply = redact(spoken.text)
     const at = ready.now.toISOString()
-    const previous = readChat(ready.dataDir, bot.id)
+    const thread = threadOf(bot.id, input.projectId, input.chatId)
+    const previous = thread ? readChat(ready.dataDir, thread).messages : []
     const messages = [
-      ...previous.messages,
+      ...previous,
       { role: 'user' as const, text: input.text, at },
       { role: 'assistant' as const, text: reply, at },
     ]
-    await writeChat(ready.dataDir, bot.id, messages, ready.now)
+    if (thread) {
+      await writeChat(ready.dataDir, thread, messages, ready.now)
+    }
     await addUsage(ready.dataDir, bot.api_key_env, spoken.usage, ready.now)
     return {
       ok: true,
       reply,
       usage_label: usageLabel(ready.dataDir, bot.api_key_env) ?? 'нет данных',
       note: 'none',
-      messages: readChat(ready.dataDir, bot.id).messages,
+      messages: thread ? readChat(ready.dataDir, thread).messages : messages,
     }
   })
 }
@@ -381,12 +404,15 @@ export async function deliverBrief(input: {
     }
     const reply = redact(spoken.text)
     const at = ready.now.toISOString()
-    const previous = readChat(ready.dataDir, bot.id)
-    await writeChat(ready.dataDir, bot.id, [
-      ...previous.messages,
-      { role: 'user', text: briefText, at },
-      { role: 'assistant', text: reply, at },
-    ], ready.now)
+    const thread = threadOf(bot.id, project.id, chat.id)
+    const previous = thread ? readChat(ready.dataDir, thread).messages : []
+    if (thread) {
+      await writeChat(ready.dataDir, thread, [
+        ...previous,
+        { role: 'user', text: briefText, at },
+        { role: 'assistant', text: reply, at },
+      ], ready.now)
+    }
     await addUsage(ready.dataDir, bot.api_key_env, spoken.usage, ready.now)
     const note = parseNote(reply)
     const saved = note ? await writeNote(ready.dataDir, bot.id, note) : false
@@ -398,7 +424,7 @@ export async function deliverBrief(input: {
       channel: 'api',
       usage_label: usageLabel(ready.dataDir, bot.api_key_env) ?? 'нет данных',
       note: saved ? 'saved' : 'rejected',
-      messages: readChat(ready.dataDir, bot.id).messages,
+      messages: thread ? readChat(ready.dataDir, thread).messages : previous,
     }
   })
 }

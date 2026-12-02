@@ -360,7 +360,7 @@ test('ключ в реплике и в ответе мока прячется в
     expect(chat.messages.some((message) => message.role === 'user' && message.text.includes('[secret]'))).toBe(true)
     expect(chat.messages.some((message) => message.role === 'assistant' && message.text.includes('[secret]'))).toBe(true)
   }
-  const chatFile = readFileSync(path.join(made.dir, 'chats', 'nora.json'), 'utf8')
+  const chatFile = readFileSync(path.join(made.dir, 'chats', 'nora', 'demo-keys', 'build.json'), 'utf8')
   expect(chatFile.includes(KEY)).toBe(false)
   expect(chatFile.includes('[secret]')).toBe(true)
 
@@ -377,7 +377,7 @@ test('ключ в реплике и в ответе мока прячется в
     expect(brief.reply.includes(KEY)).toBe(false)
     expect(brief.reply.includes('[secret]')).toBe(true)
   }
-  const afterBrief = readFileSync(path.join(made.dir, 'chats', 'nora.json'), 'utf8')
+  const afterBrief = readFileSync(path.join(made.dir, 'chats', 'nora', 'demo-keys', 'build.json'), 'utf8')
   expect(afterBrief.includes(KEY)).toBe(false)
 })
 

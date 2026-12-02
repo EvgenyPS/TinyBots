@@ -243,7 +243,7 @@ test('значение не попадает в ответ конфига, бо�
         'Content-Type': 'application/json',
         'X-CSRF-Token': csrf,
       },
-      body: JSON.stringify({ bot: 'nora', text: 'привет' }),
+      body: JSON.stringify({ bot: 'nora', text: 'привет', project: 'demo-keys', chat: 'build' }),
     })
     const chatText = await chatRes.text()
     expect(chatRes.status).toBe(200)
@@ -252,7 +252,7 @@ test('значение не попадает в ответ конфига, бо�
     expect(chatText.includes(FROM_ENV)).toBe(false)
     expect(chatText.includes('[secret]')).toBe(true)
     const configDir = path.dirname(path.join(repoRoot(), configPath))
-    const stored = readFileSync(path.join(configDir, 'chats', 'nora.json'), 'utf8')
+    const stored = readFileSync(path.join(configDir, 'chats', 'nora', 'demo-keys', 'build.json'), 'utf8')
     expect(stored.includes(FROM_STORE)).toBe(false)
     expect(stored.includes(FROM_ENV)).toBe(false)
     expect(readFileSync(path.join(configDir, 'config.yaml'), 'utf8').includes(FROM_STORE)).toBe(false)
@@ -299,7 +299,7 @@ test('зависшее хранилище отдаёт ключ из .env за ~
         'Content-Type': 'application/json',
         'X-CSRF-Token': csrf,
       },
-      body: JSON.stringify({ bot: 'nora', text: 'привет' }),
+      body: JSON.stringify({ bot: 'nora', text: 'привет', project: 'demo-keys', chat: 'build' }),
     }
     const started = Date.now()
     const chatPromise = fetch(`${origin}/api/chat`, chatInit)

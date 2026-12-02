@@ -61,7 +61,7 @@ npm start
 | `/api/setup/source?path=` | папка проекта: свой git или фраза, что вкладка Git будет скрыта |
 | `POST /api/setup` | записать конфиг. Без `confirm_overwrite: true` существующий файл не меняется |
 | `POST /api/setup/project` | дописать один проект в уже лежащий файл. Команду, владельца и ключи не трогает. Повтор id — 409 |
-| `POST /api/secrets/check` | этап 1 для `DEEPSEEK_API_KEY`, `QWEN_API_KEY`, `XAI_API_KEY`: `{ ok: true }` или `{ ok: false, code: "missing" }`. Другое имя — 400 `{ code: "unsupported" }`. Сети нет, значение не возвращается |
+| `POST /api/secrets/check` | для `DEEPSEEK_API_KEY`, `QWEN_API_KEY`, `XAI_API_KEY`: сервер сам зовёт `GET {base_url}/models`. Успех — `{ ok: true, source: "live", models }`. Ключ принят, списка нет — `{ ok: true, source: "fallback", models: [] }`. Иначе `{ ok: false, code }` (`missing`, `unsupported`, `not_https`, `redirect`, `private`, `unauthorized`, `network`, `timeout`, `rate_limited`). Другое имя — 400 `unsupported`. Значение ключа не возвращается |
 | `/api/git?project=` | коммиты, diffstat, PR и CI. Токена в ответе нет. Нет git у проекта — вкладка скрыта. Классический токен после проверки прав открывает вкладку для публичных репозиториев; fine-grained без нужных полей вкладку не стартует |
 | `/api/files?project=` | дерево `source.files.path` и подписи рёбер из markdown |
 | `/api/docs?project=&path=` | текст markdown внутри той же папки |

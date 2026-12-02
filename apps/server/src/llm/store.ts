@@ -1,8 +1,9 @@
 /**
  * FILE: apps/server/src/llm/store.ts
  * НАЗНАЧЕНИЕ: история, расход и счётчик пробуждений в data_dir.
- * ВХОД: каталог данных. Запись через writeAtomic.
+ * ВХОД: каталог данных и тройка бот/проект/чат. Запись через writeAtomic.
  * ВЫХОД: разобранные файлы. Битый JSON не роняет процесс.
+ * Старый файл chats/<bot_id>.json не читается и не перезаписывается.
  * Счётчик живёт в файле: повторное чтение после «перезапуска» видит то же число.
  * Очередь одна на все записи модели, чтобы два пробуждения не проскочили лимит.
  */
@@ -41,9 +42,29 @@ function readJson(file: string): unknown {
   return JSON.parse(readFileSync(file, 'utf8')) as unknown
 }
 
-export function readChat(dataDir: string, botId: string): { messages: ChatMessage[]; broken: boolean } {
-  const file = path.join(dataDir, 'chats', `${botId}.json`)
-  if (!existsSync(file)) {
+/** Id из конфига. Чужие символы в путь не попадают. */
+const CHAT_SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/
+
+export type ChatScope = {
+  botId: string
+  projectId: string
+  chatId: string
+}
+
+/**
+ * Новая переписка лежит отдельно на каждый чат проекта.
+ * Старый chats/<bot_id>.json этим путём не является и с диска не стирается.
+ */
+export function chatLogPath(dataDir: string, scope: ChatScope): string | null {
+  if (!CHAT_SLUG.test(scope.botId) || !CHAT_SLUG.test(scope.projectId) || !CHAT_SLUG.test(scope.chatId)) {
+    return null
+  }
+  return path.join(dataDir, 'chats', scope.botId, scope.projectId, `${scope.chatId}.json`)
+}
+
+export function readChat(dataDir: string, scope: ChatScope): { messages: ChatMessage[]; broken: boolean } {
+  const file = chatLogPath(dataDir, scope)
+  if (!file || !existsSync(file)) {
     return { messages: [], broken: false }
   }
   try {
@@ -64,13 +85,16 @@ export function trimMessages(messages: readonly ChatMessage[]): ChatMessage[] {
   return messages.slice(messages.length - CHAT_LOG_LIMIT)
 }
 
-export async function writeChat(dataDir: string, botId: string, messages: readonly ChatMessage[], now: Date): Promise<void> {
-  const dir = path.join(dataDir, 'chats')
-  mkdirSync(dir, { recursive: true })
+export async function writeChat(dataDir: string, scope: ChatScope, messages: readonly ChatMessage[], now: Date): Promise<void> {
+  const file = chatLogPath(dataDir, scope)
+  if (!file) {
+    return
+  }
+  mkdirSync(path.dirname(file), { recursive: true })
   const body = {
     schema_version: 1 as const,
     updated_at: now.toISOString(),
-    bot_id: botId,
+    bot_id: scope.botId,
     messages: trimMessages(messages).map((message) => ({
       role: message.role,
       text: redact(message.text),
@@ -81,7 +105,7 @@ export async function writeChat(dataDir: string, botId: string, messages: readon
   if (!parsed.success) {
     return
   }
-  await writeAtomic(path.join(dir, `${botId}.json`), `${JSON.stringify(parsed.data, null, 2)}\n`)
+  await writeAtomic(file, `${JSON.stringify(parsed.data, null, 2)}\n`)
 }
 
 export function readWakeCount(dataDir: string, taskId: string): number | null {

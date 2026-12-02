@@ -21,13 +21,17 @@ import { Sheet, SheetBody, SheetContent, SheetDescription, SheetFooter, SheetHea
 import { toast } from '@/components/ui/sonner'
 import { Textarea } from '@/components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { Switch } from '@/components/ui/switch'
 import {
   CUSTOM_MODEL,
   PROVIDER_LABEL,
   applyProvider,
+  capabilityCeiling,
+  contextCeiling,
+  contextOptions,
   editBaseUrl,
   editCustomModel,
-  listedModels,
+  formatContext,
   modelSelectValue,
   selectCustomModel,
   selectListedModel,
@@ -36,7 +40,8 @@ import {
 } from './bot-presets'
 import { AVATAR_LIST, AVATAR_PALETTE, BotAvatar, avatarName, colorLabel } from './bot-avatar'
 import { chooseInstructionTemplate, instructionTemplateById, INSTRUCTION_TEMPLATES } from './instruction-templates'
-import { botIdFieldError, emptyBot, fieldsOf, withFields, type BotForm, type Form } from './setup-model'
+import { catalogProvider, type ModelCatalog } from './setup-keys'
+import { alignLimits, botIdFieldError, emptyBot, fieldsOf, withFields, type BotForm, type Form } from './setup-model'
 
 const QUICK = INSTRUCTION_TEMPLATES.filter((item) => item.id !== 'custom')
 
@@ -53,6 +58,7 @@ export function TeamStep({
   commitBotId,
   idError,
   keyReady,
+  catalog,
   onAddKey,
 }: {
   form: Form
@@ -67,6 +73,7 @@ export function TeamStep({
   commitBotId: (botIndex: number) => void
   idError: string | null
   keyReady: (provider: string) => boolean
+  catalog: Partial<Record<string, ModelCatalog>>
   onAddKey: (provider: string) => void
 }) {
   const missing = new Map<string, string[]>()
@@ -163,6 +170,14 @@ export function TeamStep({
                 <KeyIcon className="size-3.5" /> ключ {PROVIDER_LABEL[bot.provider] ?? bot.provider} · общий
               </p>
             ) : null}
+            {bot.api ? (
+              <ContextPick
+                bot={bot}
+                testId={`bot-card-context-${index}`}
+                slider
+                onChange={(contextLimit) => writeBot(index, (current) => alignLimits({ ...current, contextLimit, contextTouched: true }))}
+              />
+            ) : null}
             {bot.api && !keyReady(bot.provider) ? (
               <Button variant="link" className="justify-start" onClick={() => onAddKey(bot.provider)}>
                 <KeyIcon className="size-3.5" /> Добавить ключ {PROVIDER_LABEL[bot.provider] ?? bot.provider}
@@ -206,6 +221,7 @@ export function TeamStep({
             commitBotId={commitBotId}
             idError={idError}
             keyReady={keyReady}
+            catalog={catalog}
             onAddKey={onAddKey}
             enableApi={enableApi}
             onClose={() => { setSheet(null); setAvatarOpen(false) }}
@@ -227,6 +243,7 @@ function BotSheet({
   commitBotId,
   idError,
   keyReady,
+  catalog,
   onAddKey,
   enableApi,
   onClose,
@@ -241,6 +258,7 @@ function BotSheet({
   commitBotId: (botIndex: number) => void
   idError: string | null
   keyReady: (provider: string) => boolean
+  catalog: Partial<Record<string, ModelCatalog>>
   onAddKey: (provider: string) => void
   enableApi: (index: number, provider?: string) => void
   onClose: () => void
@@ -440,18 +458,18 @@ function BotSheet({
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center gap-1.5">
                   <Label htmlFor={`bot-model-${tab}`}>Модель</Label>
-                  {hint('Запасной список 0.3.4. Живой список моделей подключится позже. Пункт «своя» открывает ручной ввод.')}
+                  {hint(modelHint(bot, catalog, keyReady(bot.provider)))}
                 </div>
-                <Select id={`bot-model-${tab}`} className="wz-mono" data-testid={`bot-model-${tab}`} value={modelSelectValue(fieldsOf(bot))} onChange={(event) => {
+                <Select id={`bot-model-${tab}`} className="wz-mono" data-testid={`bot-model-${tab}`} value={modelSelectValue(fieldsOf(bot), catalogProvider(bot.provider, catalog).ids)} onChange={(event) => {
                   const value = event.target.value
                   writeBot(tab, (current) => withFields(current, value === CUSTOM_MODEL ? selectCustomModel(fieldsOf(current)) : selectListedModel(fieldsOf(current), value)))
                 }}>
                   <optgroup label={bot.provider}>
-                    {listedModels(bot.provider).map((model) => <option key={model} value={model}>{model}</option>)}
+                    {catalogProvider(bot.provider, catalog).ids.map((model) => <option key={model} value={model}>{model}</option>)}
                   </optgroup>
                   <option value={CUSTOM_MODEL}>своя</option>
                 </Select>
-                <p className="text-xs text-muted-foreground">Ключ {PROVIDER_LABEL[bot.provider] ?? bot.provider} проверен, список не обновлён — запасной список.</p>
+                <p className="text-xs text-muted-foreground">{modelHint(bot, catalog, keyReady(bot.provider))}</p>
               </div>
             </div>
             {showCustomModel(fieldsOf(bot)) ? (
@@ -496,6 +514,21 @@ function BotSheet({
               <Label htmlFor={`bot-instructions-${tab}`}>Инструкции</Label>
               <Textarea id={`bot-instructions-${tab}`} data-testid={`bot-instructions-${tab}`} value={bot.instructions} onChange={(event) => updateBot(tab, { instructions: event.target.value, instructionsTouched: true })} />
             </div>
+            <ContextPick
+              bot={bot}
+              testId={`bot-context-${tab}`}
+              slider
+              onChange={(contextLimit) => writeBot(tab, (current) => alignLimits({ ...current, contextLimit, contextTouched: true }))}
+            />
+            <CapabilityToggles
+              bot={bot}
+              tab={tab}
+              onToggle={(key, on) => writeBot(tab, (current) => alignLimits({
+                ...current,
+                capabilitiesTouched: true,
+                capabilities: { ...current.capabilities, [key]: on },
+              }))}
+            />
           </>
         ) : <p className="text-[13px] text-muted-foreground">У бота Grok доступа к папке нет. Ключ ему не нужен.</p>}
         <Accordion data-testid={`bot-extra-${tab}`} open={bot.extraOpen} onToggle={(event) => {
@@ -557,5 +590,104 @@ function BotSheet({
         <Button data-testid="bot-sheet-done" onClick={done}>{bot.name.trim().length === 0 && form.bots.length > 1 ? 'Добавить в команду' : 'Готово'}</Button>
       </SheetFooter>
     </SheetContent>
+  )
+}
+
+function modelHint(bot: BotForm, catalog: Partial<Record<string, ModelCatalog>>, ready: boolean): string {
+  const label = PROVIDER_LABEL[bot.provider] ?? bot.provider
+  const models = catalogProvider(bot.provider, catalog)
+  if (!ready) {
+    return 'Пункт «своя» открывает ручной ввод.'
+  }
+  if (models.live) {
+    return `Ключ ${label} проверен — модели из живого списка провайдера.`
+  }
+  if (models.ids.length === 0) {
+    return 'Список не обновлён · укажите модель вручную.'
+  }
+  return `Ключ ${label} проверен, список не обновлён — запасной список (пример, 0.3.4).`
+}
+
+function ContextPick({
+  bot,
+  testId,
+  onChange,
+  slider = false,
+}: {
+  bot: BotForm
+  testId: string
+  onChange: (value: number) => void
+  slider?: boolean
+}) {
+  const max = contextCeiling(bot.provider, bot.model, showCustomModel(fieldsOf(bot)))
+  const options = contextOptions(max)
+  const value = options.includes(bot.contextLimit) ? bot.contextLimit : (options[0] ?? bot.contextLimit)
+  const index = Math.max(0, options.indexOf(value))
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label htmlFor={testId}>Лимит контекста</Label>
+      {slider ? (
+        <input
+          id={`${testId}-slider`}
+          type="range"
+          min={0}
+          max={Math.max(0, options.length - 1)}
+          step={1}
+          value={index}
+          aria-valuemin={0}
+          aria-valuemax={Math.max(0, options.length - 1)}
+          aria-valuenow={index}
+          aria-valuetext={formatContext(value)}
+          data-testid={`${testId}-slider`}
+          onChange={(event) => {
+            const next = options[Number(event.target.value)]
+            if (next !== undefined) {
+              onChange(next)
+            }
+          }}
+        />
+      ) : null}
+      <Select id={testId} data-testid={testId} value={String(value)} onChange={(event) => onChange(Number(event.target.value))}>
+        {options.map((option) => <option key={option} value={option}>{formatContext(option)}</option>)}
+      </Select>
+      <p className="text-xs text-muted-foreground">Старые сообщения сверх {formatContext(value)} не уйдут в запрос. Системный текст и последний ход остаются.</p>
+    </div>
+  )
+}
+
+function CapabilityToggles({
+  bot,
+  tab,
+  onToggle,
+}: {
+  bot: BotForm
+  tab: number
+  onToggle: (key: 'image_input' | 'video_input', on: boolean) => void
+}) {
+  const ceiling = capabilityCeiling(bot.provider, bot.model, showCustomModel(fieldsOf(bot)))
+  return (
+    <div className="flex flex-col gap-2" data-testid={`bot-caps-${tab}`}>
+      <p className="text-xs text-muted-foreground">Текст включён всегда. Вложения в этой версии не отправляются — только флаги.</p>
+      {ceiling.image_input ? (
+        <Switch
+          flat
+          data-testid={`bot-cap-image-${tab}`}
+          checked={bot.capabilities.image_input}
+          label="Изображения"
+          hint="Модель может принять картинку, когда вложения появятся."
+          onChange={(event) => onToggle('image_input', event.target.checked)}
+        />
+      ) : null}
+      {ceiling.video_input ? (
+        <Switch
+          flat
+          data-testid={`bot-cap-video-${tab}`}
+          checked={bot.capabilities.video_input}
+          label="Видео"
+          hint="Модель может принять видео, когда вложения появятся."
+          onChange={(event) => onToggle('video_input', event.target.checked)}
+        />
+      ) : null}
+    </div>
   )
 }

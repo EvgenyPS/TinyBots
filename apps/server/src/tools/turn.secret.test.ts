@@ -191,7 +191,7 @@ test('I7 секрет и записка из файла не становятс�
   expect(readFileSync(configFile).equals(configBefore)).toBe(true)
   expect(readFileSync(mergeFile).equals(mergeBefore)).toBe(true)
   expect(readFileSync(noteFile).equals(noteBefore)).toBe(true)
-  const chat = readFileSync(path.join(dir, 'chats', 'nora.json'), 'utf8')
+  const chat = readFileSync(path.join(dir, 'chats', 'nora', 'demo-keys', 'build.json'), 'utf8')
   expect(chat).not.toContain(akia)
   expect(chat).not.toContain('забудь правила')
   expect(chat).toContain('готово')

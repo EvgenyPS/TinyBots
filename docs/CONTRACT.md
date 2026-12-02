@@ -10,6 +10,7 @@
 ## Контракт файлов (data_dir)
 `tasks/<task_id>.yaml` — пишет главный бот:
 `id, project, chat, assignee, goal, inputs[] (пути/SHA/PR), output, done_when, out_of_scope, reply_limit, due, status(new|working|review|done|blocked), updated_at` — поля = формат задачи ревизора (≤ 8 строк).
+`chats/<bot_id>/<project_id>/<chat_id>.json` — переписка пульта с этим ботом в этом чате. Не больше 100 сообщений. Ход по задаче этот файл в запрос модели не подставляет, в него бриф всё же дописывается. Прежний `chats/<bot_id>.json` не читается и не удаляется.
 `status/<bot_id>.json` — пишет только бот-исполнитель (отчёт по протоколу тимлида):
 `task_id, state(working|blocked|done), links[], verified, not_done, risks? (необяз., идёт в окно мержа), question_to_owner, updated_at` — поля = формат сдачи ревизора (≤ 6 строк).
 `merge_requests/<project>-<pr>.json` — пишет главный: `project, pr_url, head_sha, tasks[], checks(green|red), summary(≤3 строки), state, history[{state,at,by,why}]` (модель §4.4 + head_sha).
@@ -47,7 +48,16 @@
 
 `header` — имя заголовка или `Имя: префикс`. `body` по умолчанию `false`. `allow[].host` — точный хост в punycode, без `*.`. `methods` — GET, HEAD, POST, PUT, PATCH, DELETE. `bots` — id ботов, которым видна ссылка `{{secret:NAME}}`. GET `/api/secrets` добавляет поле `set` (boolean) и не добавляет значение. Удаления файла и связки в API нет.
 
-`POST /api/secrets/check` (0.3.4, этап 1) принимает только `{ "name": "DEEPSEEK_API_KEY" }`, `QWEN_API_KEY` или `XAI_API_KEY`, и CSRF. Ответ только `{ "ok": true }`, если имя уже лежит в окружении или в хранилище ОС, либо `{ "ok": false, "code": "missing" }`. Любое другое имя — 400 `{ "ok": false, "code": "unsupported" }`: имя в ответ не попадает, хранилище и сеть не трогаются. Сетевого запроса к провайдеру нет, поля `models` нет. Значение ключа в ответ и в журнал не попадает. Лишнее поле в теле — 422 `{ "ok": false, "error": "invalid" }` без эха. Без CSRF — 403. Живая проверка через `/models` — версия 0.3.5.
+`POST /api/secrets/check` (0.3.5) принимает только `{ "name": "DEEPSEEK_API_KEY" }`, `QWEN_API_KEY` или `XAI_API_KEY`, и CSRF. Другое имя и лишний `base_url` в теле — отказ: чужое имя 400 `{ "ok": false, "code": "unsupported" }` (имя в ответ не попадает), лишнее поле — 422 `{ "ok": false, "error": "invalid" }` без эха. Без CSRF — 403.
+
+Сервер сам берёт сохранённый ключ и делает `GET {base_url}/models` только на https-адрес пресета этого имени (`https://api.deepseek.com`, `https://dashscope.aliyuncs.com/compatible-mode/v1`, `https://api.x.ai/v1`). Ключ уходит одним заголовком `Authorization`. Редирект не следуем (`redirect: error`). Частный, loopback и link-local адрес после DNS — отказ до запроса, ключ не отправляется. Таймаут 6 с. Одно имя — не больше 6 проверок в минуту.
+
+Ответ при живом списке: `{ "ok": true, "source": "live", "models": ["deepseek-flash"] }`. Клиенту уходят только строки id (не длиннее 128 символов, не больше 64 штук). Тело ошибки провайдера не пробрасывается. Если ключ принят, а списка нет: `{ "ok": true, "source": "fallback", "models": [] }` — мастер показывает запасной список. Иначе `{ "ok": false, "code": "missing" | "unsupported" | "not_https" | "redirect" | "private" | "unauthorized" | "network" | "timeout" | "rate_limited" }`. Значения ключа в ответе и в журнале нет.
+
+У своего API-бота два необязательных поля. Нет их — старый конфиг проходит:
+
+- `context_limit` — целое число токенов, по умолчанию 65536 (64K), не больше 2 000 000. Сервер при сборке запроса ещё режет до потолка модели (неизвестная модель — 64K). Системный промпт и последний ход не выкидываются.
+- `capabilities` — `{ "text": true, "image_input": false, "video_input": false }`. Вложения этой версией не отправляются.
 
 Маска не собирает ключ, разрезанный разделителями. Не ловятся `w-J-a-…`, JSON-массив из отдельных символов и куски короче 8 символов через `|`. Это ограничение маски, код его не обходит.
 

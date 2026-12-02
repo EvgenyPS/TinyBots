@@ -922,7 +922,7 @@ export function Dashboard() {
                 ) : null}
                 {project && data.bots.find((bot) => bot.id === chat.lead_id)?.transport === 'api' ? (
                   <ApiChat
-                    key={`chat-${chat.lead_id}`}
+                    key={`chat-${project.id}-${chat.id}-${chat.lead_id}`}
                     botId={chat.lead_id}
                     botName={chat.lead_name}
                     csrf={csrf}

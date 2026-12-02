@@ -73,6 +73,31 @@ test('avatarId и avatarColor необязательны и только из с
   expect(grokBotSchema.safeParse({ id: 'lead1', name: 'Ава', role: 'тимлид' }).success).toBe(true)
 })
 
+test('старый API-бот без capabilities и context_limit получает дефолт, Grok эти поля не берёт', () => {
+  const parsed = apiBotSchema.safeParse(apiBot)
+  expect(parsed.success).toBe(true)
+  if (parsed.success) {
+    expect(parsed.data.context_limit).toBe(65_536)
+    expect(parsed.data.capabilities).toEqual({ text: true, image_input: false, video_input: false })
+  }
+  expect(apiBotSchema.safeParse({
+    ...apiBot,
+    context_limit: 32_768,
+    capabilities: { image_input: true },
+  }).success).toBe(true)
+  const capped = apiBotSchema.safeParse({ ...apiBot, context_limit: 32_768, capabilities: { image_input: true } })
+  if (capped.success) {
+    expect(capped.data.capabilities).toEqual({ text: true, image_input: true, video_input: false })
+  }
+  expect(apiBotSchema.safeParse({ ...apiBot, context_limit: 0 }).success).toBe(false)
+  expect(grokBotSchema.safeParse({
+    id: 'lead1',
+    name: 'Ава',
+    role: 'тимлид',
+    capabilities: { text: true, image_input: false, video_input: false },
+  }).success).toBe(false)
+})
+
 test('у бота Grok нет полей модели, у своего бота нет grok_id и значения ключа', () => {
   expect(grokBotSchema.safeParse({ id: 'lead1', name: 'Ава', role: 'тимлид', grok_id: 'demo-ava' }).success).toBe(true)
   expect(grokBotSchema.safeParse({

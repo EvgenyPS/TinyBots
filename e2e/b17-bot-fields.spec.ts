@@ -46,9 +46,9 @@ test('свой бот: пресеты, «Дополнительно» и два 
     expect(tracks(narrowModel)).toBe(1)
     await page.setViewportSize({ width: 1440, height: 900 })
 
-    await expect(page.getByTestId('bot-model-0')).toHaveValue('deepseek-chat')
+    await expect(page.getByTestId('bot-model-0')).toHaveValue('deepseek-flash')
     const deepseekOptions = await page.getByTestId('bot-model-0').locator('option').allTextContents()
-    expect(deepseekOptions).toEqual(['deepseek-chat', 'deepseek-reasoner', 'своя'])
+    expect(deepseekOptions).toEqual(['deepseek-flash', 'deepseek-v4-pro', 'своя'])
     await expect.poll(() => page.getByTestId('bot-extra-0').evaluate((el) => (el as HTMLDetailsElement).open)).toBe(false)
     await expect(page.getByTestId('bot-key-0')).toBeHidden()
 

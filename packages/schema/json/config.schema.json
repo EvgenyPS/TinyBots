@@ -129,6 +129,35 @@
                   "git",
                   "files"
                 ]
+              },
+              "context_limit": {
+                "default": 65536,
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 2000000
+              },
+              "capabilities": {
+                "default": {
+                  "text": true,
+                  "image_input": false,
+                  "video_input": false
+                },
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "default": true,
+                    "type": "boolean"
+                  },
+                  "image_input": {
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "video_input": {
+                    "default": false,
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
               }
             },
             "required": [

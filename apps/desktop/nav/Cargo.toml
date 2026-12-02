@@ -1,6 +1,6 @@
 [package]
 name = "tinybots-nav"
-version = "0.3.4"
+version = "0.3.5"
 edition = "2021"
 publish = false
 description = "Куда окну можно перейти и когда выдавать токен сессии"

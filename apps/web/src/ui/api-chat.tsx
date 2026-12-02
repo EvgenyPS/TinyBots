@@ -46,7 +46,8 @@ export function ApiChat(props: {
 
   useEffect(() => {
     let cancelled = false
-    fetch(`/api/chat?bot=${encodeURIComponent(props.botId)}`, { cache: 'no-store' })
+    const query = new URLSearchParams({ bot: props.botId, project: props.projectId, chat: props.chatId })
+    fetch(`/api/chat?${query.toString()}`, { cache: 'no-store' })
       .then(async (res) => {
         const body: unknown = await res.json()
         if (cancelled) {
@@ -65,7 +66,7 @@ export function ApiChat(props: {
     return () => {
       cancelled = true
     }
-  }, [props.botId])
+  }, [props.botId, props.projectId, props.chatId])
 
   async function send(): Promise<void> {
     const message = text.trim()
