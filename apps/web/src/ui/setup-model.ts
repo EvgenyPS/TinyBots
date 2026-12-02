@@ -6,9 +6,18 @@
  * Id проекта и чата остаются без суффикса.
  */
 
-import type { ProviderFields } from './bot-presets'
+import { stringify } from 'yaml'
+import { presetBaseUrl, sharedKeyEnv, type ProviderFields } from './bot-presets'
 
-export type Step = { id: string; title: string }
+export type Step = {
+  id: string
+  title: string
+  group?: string
+  optional?: boolean
+  when?: string
+}
+
+export type FirstProject = 'unset' | 'setup' | 'skip'
 
 export type SetupInfo = {
   ok: true
@@ -78,6 +87,11 @@ export type Form = {
   wakes: string
   stale: string
   confirmOverwrite: boolean
+  /** Развилка «первый проект». skip — projects: [] и боты без доступа к папке. */
+  firstProject: FirstProject
+  /** Общий адрес и имя ключа «Другого». Значения ключа здесь нет. */
+  otherBaseUrl: string
+  otherKeyEnv: string
 }
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/
@@ -86,7 +100,7 @@ const ID_MAX = 64
 /** Суффикс id бота. Дефис уже разрешён схемой, второе поле не заводим. */
 const BOT_SUFFIX = '-bot'
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
-export const KNOWN = new Set(['owner', 'bots', 'project', 'chats', 'source', 'access', 'delivery', 'economy'])
+export const KNOWN = new Set(['hello', 'keys', 'team', 'first_project', 'project', 'access', 'chat', 'review'])
 
 const RU: Record<string, string> = {
   а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z',
@@ -340,6 +354,9 @@ export function emptyForm(): Form {
     wakes: '3',
     stale: '6',
     confirmOverwrite: false,
+    firstProject: 'unset',
+    otherBaseUrl: '',
+    otherKeyEnv: 'OTHER_API_KEY',
   }
 }
 
@@ -367,13 +384,19 @@ function botIds(form: Form): string[] {
 }
 
 export function validate(step: string, form: Form): string | null {
-  if (step === 'owner') {
+  if (step === 'hello') {
     if (form.ownerName.trim().length === 0) {
-      return 'Нужно имя владельца'
+      return 'Напишите имя — так боты будут к вам обращаться'
     }
     return null
   }
-  if (step === 'bots') {
+  if (step === 'keys' || step === 'first_project' || step === 'access') {
+    return null
+  }
+  if (form.firstProject === 'skip' && (step === 'project' || step === 'chat')) {
+    return null
+  }
+  if (step === 'team') {
     if (form.bots.length === 0) {
       return 'Нужен хотя бы один бот'
     }
@@ -392,10 +415,11 @@ export function validate(step: string, form: Form): string | null {
         if (bot.instructions.trim().length === 0 || bot.model.trim().length === 0) {
           return 'Своему боту нужны инструкции и модель'
         }
-        if (!API_KEY_ENV.test(bot.apiKeyEnv.trim())) {
+        if (!API_KEY_ENV.test(sharedKeyEnv(bot.provider, form.otherKeyEnv))) {
           return 'Имя ключа — переменная вида NAME_API_KEY'
         }
-        if (bot.provider === 'other' && bot.baseUrl.trim().length === 0) {
+        const base = bot.baseUrlTouched ? bot.baseUrl.trim() : (bot.provider === 'other' ? form.otherBaseUrl.trim() : bot.baseUrl.trim())
+        if (bot.provider === 'other' && base.length === 0) {
           return 'Для своего провайдера нужен base_url'
         }
       }
@@ -417,9 +441,19 @@ export function validate(step: string, form: Form): string | null {
     if (!ids.includes(form.lead) || !ids.includes(form.executor)) {
       return 'Главный и исполнитель выбираются из ботов'
     }
+    const pathValue = form.sourcePath.trim()
+    if (!projectFolderOk(pathValue)) {
+      return 'Укажите папку проекта'
+    }
+    if (!form.probe || form.probe.path !== pathValue) {
+      return 'Сначала проверьте путь'
+    }
+    if (form.probe.git && form.repo.trim().length > 0 && !REPO.test(form.repo.trim())) {
+      return 'Репозиторий в виде owner/name'
+    }
     return null
   }
-  if (step === 'chats') {
+  if (step === 'chat') {
     if (form.chatTitle.trim().length === 0) {
       return 'Нужно название чата'
     }
@@ -434,20 +468,7 @@ export function validate(step: string, form: Form): string | null {
     }
     return null
   }
-  if (step === 'source') {
-    const pathValue = form.sourcePath.trim()
-    if (!projectFolderOk(pathValue)) {
-      return 'Укажите папку проекта'
-    }
-    if (!form.probe || form.probe.path !== pathValue) {
-      return 'Сначала проверьте путь'
-    }
-    if (form.probe.git && form.repo.trim().length > 0 && !REPO.test(form.repo.trim())) {
-      return 'Репозиторий в виде owner/name'
-    }
-    return null
-  }
-  if (step === 'economy') {
+  if (step === 'review') {
     const wakes = Number(form.wakes)
     const stale = Number(form.stale)
     if (!Number.isInteger(wakes) || wakes < 1) {
@@ -461,15 +482,18 @@ export function validate(step: string, form: Form): string | null {
   return null
 }
 
+function preferredLead(form: Form): string {
+  const api = form.bots.find((bot) => bot.api && bot.id.trim().length > 0)
+  return api?.id.trim() || botIds(form)[0] || ''
+}
+
 export function withStepDefaults(stepId: string, form: Form): Form {
-  if (stepId === 'bots') {
+  if (stepId === 'team') {
     const ids = botIds(form)
-    const first = ids[0] ?? ''
-    return {
-      ...form,
-      lead: ids.includes(form.lead) ? form.lead : first,
-      executor: ids.includes(form.executor) ? form.executor : first,
-    }
+    const lead = ids.includes(form.lead) ? form.lead : preferredLead(form)
+    const after = ids[ids.indexOf(lead) + 1]
+    const executor = ids.includes(form.executor) ? form.executor : (after || lead)
+    return { ...form, lead, executor }
   }
   if (stepId === 'project') {
     const ids = botIds(form)
@@ -482,8 +506,25 @@ export function withStepDefaults(stepId: string, form: Form): Form {
   return form
 }
 
+function botBase(bot: BotForm, form: Form): string {
+  if (bot.baseUrlTouched) {
+    return bot.baseUrl.trim()
+  }
+  if (bot.provider === 'other') {
+    return form.otherBaseUrl.trim() || bot.baseUrl.trim()
+  }
+  return bot.baseUrl.trim() || presetBaseUrl(bot.provider)
+}
+
+/** Есть ли у команды API-бот. От этого зависит шаг «Доступ». */
+export function hasApiBot(form: Form): boolean {
+  return form.bots.some((bot) => bot.api)
+}
+
 export function buildConfig(form: Form): { ok: true; config: Record<string, unknown> } | { ok: false; reason: string } {
-  const problem = validate('economy', form) ?? validate('source', form)
+  const skip = form.firstProject === 'skip'
+  const problem = validate('review', form) ?? validate('team', form) ?? validate('hello', form)
+    ?? (skip ? null : validate('project', form) ?? validate('chat', form))
   if (problem) {
     return { ok: false, reason: problem }
   }
@@ -504,33 +545,62 @@ export function buildConfig(form: Form): { ok: true; config: Record<string, unkn
         row.avatarColor = bot.avatarColor
       }
     }
-    if (bot.id.trim() === form.executor) {
+    if (!skip && bot.id.trim() === form.executor) {
       row.executor_for_merge = true
     }
     if (bot.api) {
       row.instructions = bot.instructions.trim()
       row.provider = bot.provider.trim()
       row.model = bot.model.trim()
-      row.api_key_env = bot.apiKeyEnv.trim()
-      row.project_tools = bot.projectTools
-      row.apply_mode = form.probe?.git && bot.applyMode === 'git' ? 'git' : 'files'
-      if (bot.baseUrl.trim().length > 0) {
-        row.base_url = bot.baseUrl.trim()
+      row.api_key_env = sharedKeyEnv(bot.provider, form.otherKeyEnv)
+      if (skip) {
+        row.project_tools = 'off'
+      } else {
+        row.project_tools = bot.projectTools
+        row.apply_mode = form.probe?.git && bot.applyMode === 'git' ? 'git' : 'files'
+      }
+      const base = botBase(bot, form)
+      if (base.length > 0) {
+        row.base_url = base
       }
     }
     return row
   })
+  const economy = {
+    defaults: {
+      wake: 'mentioned_only' as const,
+      reply_limit: form.reply,
+      max_wakes_per_task: wakes,
+    },
+    stale_after_hours: stale,
+  }
+  const owner = { name: form.ownerName.trim(), confirms_merge: form.confirms }
+  if (skip) {
+    return {
+      ok: true,
+      config: {
+        schema_version: 1,
+        owner,
+        data_dir: 'data',
+        delivery: form.delivery,
+        bots,
+        projects: [],
+        economy,
+      },
+    }
+  }
   const source: Record<string, unknown> = {}
   if (form.probe?.git) {
     const repo = form.repo.trim()
     source.git = { provider: 'github', repo: repo.length > 0 ? repo : null }
   }
   source.files = { path: form.sourcePath.trim() }
+  const allow = form.bots.some((bot) => bot.api && bot.projectTools !== 'off')
   return {
     ok: true,
     config: {
       schema_version: 1,
-      owner: { name: form.ownerName.trim(), confirms_merge: form.confirms },
+      owner,
       data_dir: 'data',
       delivery: form.delivery,
       bots,
@@ -542,7 +612,7 @@ export function buildConfig(form: Form): { ok: true; config: Record<string, unkn
           owner: 'owner',
           merge_executor: form.executor,
           source,
-          allow_bot_tools: form.allowTools,
+          allow_bot_tools: allow,
           respect_gitignore: form.respectGitignore,
           chats: [
             {
@@ -557,16 +627,65 @@ export function buildConfig(form: Form): { ok: true; config: Record<string, unkn
           ],
         },
       ],
-      economy: {
-        defaults: {
-          wake: 'mentioned_only',
-          reply_limit: form.reply,
-          max_wakes_per_task: wakes,
-        },
-        stale_after_hours: stale,
-      },
+      economy,
     },
   }
+}
+
+/**
+ * Кусок для POST /api/setup/project: один проект и правки доступа у выбранных ботов.
+ * Команду и владельца не собирает — они уже лежат в config.yaml.
+ */
+export function buildProjectPatch(form: Form):
+  | { ok: true; project: Record<string, unknown>; bots: Array<Record<string, unknown>> }
+  | { ok: false; reason: string } {
+  const problem = validate('project', form) ?? validate('chat', form)
+  if (problem) {
+    return { ok: false, reason: problem }
+  }
+  const api = form.bots.filter((bot) => bot.api)
+  const source: Record<string, unknown> = {}
+  if (form.probe?.git) {
+    const repo = form.repo.trim()
+    source.git = { provider: 'github', repo: repo.length > 0 ? repo : null }
+  }
+  source.files = { path: form.sourcePath.trim() }
+  const project: Record<string, unknown> = {
+    id: form.projectId.trim(),
+    title: form.projectTitle.trim(),
+    lead: form.lead,
+    owner: 'owner',
+    merge_executor: form.executor,
+    source,
+    allow_bot_tools: api.some((bot) => bot.projectTools !== 'off'),
+    respect_gitignore: form.respectGitignore,
+    chats: [{
+      id: form.chatId.trim(),
+      title: form.chatTitle.trim(),
+      lead: form.chatLead,
+      members: form.members,
+      rules: { do: form.rulesDo.trim(), dont: form.rulesDont.trim() },
+      context: [],
+      economy: { wake: 'mentioned_only', reply_limit: form.reply },
+    }],
+  }
+  const bots = api.map((bot) => ({
+    id: bot.id.trim(),
+    project_tools: bot.projectTools,
+    apply_mode: form.probe?.git && bot.applyMode === 'git' ? 'git' : 'files',
+    ...(bot.id.trim() === form.executor ? { executor_for_merge: true } : {}),
+  }))
+  return { ok: true, project, bots }
+}
+
+/** Превью config.yaml. Комментарий про пустой проект только здесь, в файл он не пишется. */
+export function previewYaml(config: Record<string, unknown>, skipped: boolean): string {
+  const body = stringify(config, { lineWidth: 100 })
+  const text = body.endsWith('\n') ? body : `${body}\n`
+  if (!skipped) {
+    return text
+  }
+  return `# первый проект добавите из пульта: «+»\n${text}`
 }
 
 export function readError(body: unknown): string {

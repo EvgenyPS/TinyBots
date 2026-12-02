@@ -30,7 +30,7 @@ import { logSafe, rememberSecret } from './redact.js'
 import type { Server } from 'node:http'
 import { BIND_HOST, DESKTOP_PORT } from './bind.js'
 import { saveBotTools } from './config/bot-tools.js'
-import { describeSetup, saveSetup } from './config/setup.js'
+import { appendSetupProject, describeSetup, saveSetup } from './config/setup.js'
 import { inspectSource } from './config/source-check.js'
 import { newCsrfToken, tokensMatch } from './csrf.js'
 import { FALLBACK_HTML } from './fallback-html.js'
@@ -44,6 +44,7 @@ import { loadLauncher, type LaunchOptions, type LauncherView } from './launcher/
 import { postDecision, postSync } from './merge/http.js'
 import { getProposals, postProposalApply, postProposalReject, postProposalRevert } from './proposals/http.js'
 import { getSecrets, postSecret } from './secrets/api.js'
+import { checkSecret } from './secrets/check.js'
 import type { ConfigFailure } from './config/load.js'
 import { recoverProposals } from './proposals/engine.js'
 import { loadConfigAt, resolveDataDir, selectConfigRequest } from './config/load.js'
@@ -100,6 +101,8 @@ function isWrite(method: string, pathname: string): boolean {
     ||     pathname === '/api/proposals/revert'
     || pathname === '/api/bots/tools'
     || pathname === '/api/secrets'
+    || pathname === '/api/secrets/check'
+    || pathname === '/api/setup/project'
   )
 }
 
@@ -482,6 +485,14 @@ export function createApp(options?: AppOptions): Hono<{ Bindings: HttpBindings }
 
   app.post('/api/secrets', async (c) => {
     return proposalPost(c, (payload) => setupQueue(() => postSecret(root, options, payload, options?.now?.() ?? new Date())), csrf)
+  })
+
+  app.post('/api/secrets/check', async (c) => {
+    return proposalPost(c, (payload) => checkSecret(payload), csrf)
+  })
+
+  app.post('/api/setup/project', async (c) => {
+    return proposalPost(c, (payload) => setupQueue(() => appendSetupProject(root, options?.configPath, payload)), csrf)
   })
 
   app.post('/api/proposals/apply', async (c) => {

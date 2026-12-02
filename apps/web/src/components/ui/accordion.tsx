@@ -5,7 +5,7 @@
  * Раскрытие по ошибке валидации — тот же атрибут open, что в 0.3.1.
  */
 
-import { ChevronDown } from 'lucide-react'
+import { ChevronDownIcon } from '@heroicons/react/24/outline'
 import type { DetailsHTMLAttributes, HTMLAttributes, ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
@@ -17,7 +17,7 @@ export function AccordionTrigger({ className, children, ...props }: HTMLAttribut
   return (
     <summary className={cn('wz-acc-t', className)} {...props}>
       <span>{children}</span>
-      <ChevronDown className="wz-chev" width={16} height={16} aria-hidden />
+      <ChevronDownIcon className="wz-chev size-4" aria-hidden />
     </summary>
   )
 }
