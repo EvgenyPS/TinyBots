@@ -29,6 +29,7 @@ import {
   addUsage,
   blockTask,
   claimTaskLease,
+  releaseTaskLease,
   parseNote,
   chatLogPath,
   readChat,
@@ -432,6 +433,9 @@ export async function deliverBrief(input: {
     const saved = await writeNote(ready.dataDir, bot.id, note)
     if (!saved) {
       return fail('note', 'Ответ не прошёл схему сдачи. Записка не записана, ход в чат не попал.', 422)
+    }
+    if (note.state === 'done') {
+      await releaseTaskLease(ready.dataDir, task.id, bot.id)
     }
     const at = ready.now.toISOString()
     const thread = threadOf(bot.id, project.id, chat.id)

@@ -280,6 +280,70 @@ export async function claimTaskLease(
   return { ok: false, error: 'race' }
 }
 
+export type LeaseRelease = 'released' | 'foreign' | 'missing' | 'race'
+
+/**
+ * Снимает бронь только у держателя. Чужая действующая остаётся на карточке.
+ * Зовётся после записки state done, не по таймеру.
+ */
+export async function releaseTaskLease(dataDir: string, taskId: string, holder: string): Promise<LeaseRelease> {
+  const file = taskFile(dataDir, taskId)
+  if (!file) {
+    return 'missing'
+  }
+  for (let attempt = 0; attempt < LEASE_ATTEMPTS; attempt += 1) {
+    const fd = takeLeaseLock(file)
+    if (fd === null) {
+      await new Promise((resolve) => {
+        setTimeout(resolve, LEASE_WAIT_MS)
+      })
+      continue
+    }
+    try {
+      let raw: string
+      try {
+        raw = readFileSync(file, 'utf8')
+      } catch {
+        return 'missing'
+      }
+      const parsed = taskSchema.safeParse(parse(raw))
+      if (!parsed.success) {
+        return 'missing'
+      }
+      if (!parsed.data.lease) {
+        return 'released'
+      }
+      if (parsed.data.lease.holder !== holder) {
+        return 'foreign'
+      }
+      const next: Task = { ...parsed.data }
+      delete next.lease
+      const body = stringify(next)
+      let changed = false
+      try {
+        await writeAtomic(file, body, {
+          beforeCommit: () => {
+            const again = readFileSync(file, 'utf8')
+            if (again !== raw) {
+              changed = true
+              throw new Error('lease_changed')
+            }
+          },
+        })
+      } catch (error) {
+        if (changed) {
+          continue
+        }
+        throw error
+      }
+      return 'released'
+    } finally {
+      dropLeaseLock(file, fd)
+    }
+  }
+  return 'race'
+}
+
 /** Лимит пробуждений. Исполнителя и главного не трогаем, в done сами не ставим. */
 export async function blockTask(dataDir: string, taskId: string, now: Date): Promise<void> {
   const file = taskFile(dataDir, taskId)

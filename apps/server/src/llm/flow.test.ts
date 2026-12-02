@@ -14,7 +14,7 @@ import { BIND_HOST } from '../bind.js'
 import { repoRoot } from '../root.js'
 import { startServer, type RunningServer } from '../server.js'
 import { deliverBrief, deliverChat } from './turn.js'
-import { claimTaskLease, noteBytes, readTask, readWakeCount } from './store.js'
+import { claimTaskLease, noteBytes, readTask, readWakeCount, releaseTaskLease } from './store.js'
 
 const KEY = 'demo-deepseek-key'
 const FILE_CANARY = 'CANARY_FILE_BODY'
@@ -646,4 +646,53 @@ test('параллельные бронь: один держатель, втор
     expect(again.task.lease?.holder).toBe('mira')
     expect(again.task.status).toBe('working')
   }
+})
+
+test('после done другой бот берёт задачу сразу, без ожидания TTL', async () => {
+  process.env.DEEPSEEK_API_KEY = KEY
+  const made = project('http://127.0.0.1:9/v1')
+  const now = new Date('2026-12-02T12:00:00.000Z')
+  const done = JSON.stringify({ ...JSON.parse(GOOD_NOTE) as object, state: 'done' })
+  const spoken = await deliverBrief({
+    root: repoRoot(),
+    options: { configPath: made.configPath, now: () => now },
+    projectId: 'demo-keys',
+    chatId: 'build',
+    taskId: 'task-01',
+    deps: {
+      lookup: localLookup,
+      env: process.env,
+      now: () => now,
+      fetchImpl: (async () => new Response(JSON.stringify({
+        choices: [{ message: { content: done } }],
+      }), { status: 200 })) as typeof fetch,
+    },
+  })
+  expect(spoken.ok).toBe(true)
+  expect(leaseOf(made.dir).holder).toBeUndefined()
+  expect(leaseOf(made.dir).status).toBe('working')
+  const taken = await claimTaskLease(made.dir, 'task-01', 'mira', now)
+  expect(taken.ok).toBe(true)
+  if (taken.ok) {
+    expect(taken.task.lease?.holder).toBe('mira')
+    expect(taken.task.lease?.until).toBe('2026-12-02T12:15:00.000Z')
+    expect(taken.task.status).toBe('working')
+  }
+})
+
+test('чужую действующую бронь снимает только владелец', async () => {
+  const made = project('http://127.0.0.1:9/v1')
+  putLease(made.dir, 'nora', '2099-01-01T00:00:00.000Z')
+  const foreign = await releaseTaskLease(made.dir, 'task-01', 'mira')
+  expect(foreign).toBe('foreign')
+  expect(leaseOf(made.dir)).toMatchObject({ holder: 'nora', until: '2099-01-01T00:00:00.000Z', status: 'working' })
+  const stolen = await claimTaskLease(made.dir, 'task-01', 'mira', new Date('2026-12-02T12:00:00.000Z'))
+  expect(stolen.ok).toBe(false)
+  if (!stolen.ok) {
+    expect(stolen.error).toBe('held')
+  }
+  const own = await releaseTaskLease(made.dir, 'task-01', 'nora')
+  expect(own).toBe('released')
+  expect(leaseOf(made.dir).holder).toBeUndefined()
+  expect(readTask(made.dir, 'task-01')?.status).toBe('working')
 })

@@ -71,7 +71,7 @@ test('диапазон, sha256 и отказ сверх лимита строк'
 
 test('повтор в ходе и if_sha256 не отдают тело, смена файла отдаёт заново', async () => {
   const { root, ctx } = await world()
-  const reads = new Map<string, { sha256: string; lines: number; call: number }>()
+  const reads = new Map<string, { sha256: string; ranges: Array<{ start: number; end: number; call: number }> }>()
   const firstBody = 'alpha\n'
   await writeFile(path.join(root, 'note.txt'), firstBody)
   const sha = createHash('sha256').update(firstBody).digest('hex')
@@ -80,9 +80,12 @@ test('повтор в ходе и if_sha256 не отдают тело, смен
   const again = json(await runTool({ ...ctx, reads, readCall: 2 }, 'read_file', JSON.stringify({ path: 'note.txt' })))
   expect(again).toEqual({ ok: true, unchanged: true, path: 'note.txt', sha256: sha, lines: 1, since_call: 1 })
   expect(again).not.toHaveProperty('text')
-  const hinted = json(await runTool(ctx, 'read_file', JSON.stringify({ path: 'note.txt', if_sha256: sha })))
+  const hinted = json(await runTool({ ...ctx, reads, readCall: 4 }, 'read_file', JSON.stringify({ path: 'note.txt', if_sha256: sha })))
   expect(hinted).toMatchObject({ ok: true, unchanged: true, sha256: sha })
   expect(hinted).not.toHaveProperty('text')
+  const bare = json(await runTool(ctx, 'read_file', JSON.stringify({ path: 'note.txt', if_sha256: sha })))
+  expect(bare).toMatchObject({ ok: true, text: 'alpha', sha256: sha })
+  expect(bare).not.toHaveProperty('unchanged')
   const nextBody = 'beta\n'
   await writeFile(path.join(root, 'note.txt'), nextBody)
   const nextSha = createHash('sha256').update(nextBody).digest('hex')
@@ -90,6 +93,41 @@ test('повтор в ходе и if_sha256 не отдают тело, смен
   expect(changed).toMatchObject({ ok: true, text: 'beta', sha256: nextSha, total_lines: 1 })
   const missed = json(await runTool(ctx, 'read_file', JSON.stringify({ path: 'note.txt', if_sha256: sha })))
   expect(missed).toMatchObject({ ok: true, text: 'beta', sha256: nextSha })
+})
+
+test('два разных диапазона подряд, повтор того же диапазона — unchanged', async () => {
+  const { root, ctx } = await world()
+  await writeFile(path.join(root, 'note.txt'), '1\n2\n3\n4\n5\n6\n')
+  const reads = new Map<string, { sha256: string; ranges: Array<{ start: number; end: number; call: number }> }>()
+  const head = json(await runTool({ ...ctx, reads, readCall: 1 }, 'read_file', JSON.stringify({ path: 'note.txt', offset_line: 1, max_lines: 3 })))
+  expect(head).toMatchObject({ ok: true, text: '1\n2\n3', lines: 3, total_lines: 6 })
+  const overlap = json(await runTool({ ...ctx, reads, readCall: 2 }, 'read_file', JSON.stringify({ path: 'note.txt', offset_line: 2, max_lines: 4 })))
+  expect(overlap).toMatchObject({ ok: true, text: '2\n3\n4\n5', lines: 4 })
+  expect(overlap).not.toHaveProperty('unchanged')
+  const tail = json(await runTool({ ...ctx, reads, readCall: 3 }, 'read_file', JSON.stringify({ path: 'note.txt', offset_line: 4, max_lines: 3 })))
+  expect(tail).toMatchObject({ ok: true, text: '4\n5\n6', lines: 3 })
+  expect(tail).not.toHaveProperty('unchanged')
+  const again = json(await runTool({ ...ctx, reads, readCall: 4 }, 'read_file', JSON.stringify({ path: 'note.txt', offset_line: 1, max_lines: 3 })))
+  expect(again).toMatchObject({ ok: true, unchanged: true, since_call: 1, lines: 6 })
+  expect(again).not.toHaveProperty('text')
+  const whole = json(await runTool({ ...ctx, reads, readCall: 5 }, 'read_file', JSON.stringify({ path: 'note.txt', offset_line: 1, max_lines: 6 })))
+  expect(whole).toMatchObject({ ok: true, unchanged: true })
+  expect(whole).not.toHaveProperty('text')
+})
+
+test('if_sha256 из list_symbols не прячет тело, пока read_file его не отдавал', async () => {
+  const { root, ctx } = await world()
+  await writeFile(path.join(root, 'src.ts'), 'export function alpha() {\n  return 1\n}\n')
+  const map = json(await runTool(ctx, 'list_symbols', JSON.stringify({ path: 'src.ts' })))
+  expect(map.ok).toBe(true)
+  const sha = String(map.sha256)
+  const reads = new Map<string, { sha256: string; ranges: Array<{ start: number; end: number; call: number }> }>()
+  const first = json(await runTool({ ...ctx, reads, readCall: 1 }, 'read_file', JSON.stringify({ path: 'src.ts', if_sha256: sha })))
+  expect(first).toMatchObject({ ok: true, text: 'export function alpha() {\n  return 1\n}', sha256: sha })
+  expect(first).not.toHaveProperty('unchanged')
+  const second = json(await runTool({ ...ctx, reads, readCall: 2 }, 'read_file', JSON.stringify({ path: 'src.ts', if_sha256: sha })))
+  expect(second).toMatchObject({ ok: true, unchanged: true, sha256: sha, since_call: 1 })
+  expect(second).not.toHaveProperty('text')
 })
 
 test('бинарник без байтов, секрет в выдаче маски маскируется', async () => {

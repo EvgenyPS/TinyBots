@@ -12,7 +12,7 @@ import { completeChat, type ChatTurnMessage, type TokenUsage, type ToolCall } fr
 import type { ResponseFormat } from '../llm/format.js'
 import { trimContext } from '../llm/context.js'
 import { redact } from '../redact.js'
-import { runTool, toolDefinitions, type ToolRunContext } from './call.js'
+import { runTool, toolDefinitions, type ReadMemo, type ToolRunContext } from './call.js'
 import {
   MODEL_REQUEST_LIMIT,
   TOOL_CALL_LIMIT,
@@ -138,7 +138,7 @@ export async function runToolLoop(input: {
   let calls = 0
   let output = 0
   let proposalId: string | null = null
-  const reads = new Map<string, { sha256: string; lines: number; call: number }>()
+  const reads = new Map<string, ReadMemo>()
   try {
     while (requests < MODEL_REQUEST_LIMIT) {
       if (deadline.signal.aborted) {

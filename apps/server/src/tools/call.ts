@@ -68,10 +68,20 @@ export type ToolRunContext = {
   hooks?: EngineHooks
   gitNotice?: string | null
   applyMode?: 'git' | 'files'
-  /** Память хода: повторный read_file с тем же sha256 не отдаёт тело. */
-  reads?: Map<string, { sha256: string; lines: number; call: number }>
+  /**
+   * Память хода: какие строки этого пути уже ушли в ответ read_file.
+   * unchanged только если запрошенный диапазон целиком покрыт при том же sha256.
+   * list_symbols сюда не пишет.
+   */
+  reads?: Map<string, ReadMemo>
   /** Номер вызова инструмента в этом ходе, с 1. */
   readCall?: number
+}
+
+/** Уже отданный кусок файла. start и end — номера строк с 1, включительно. */
+export type ReadMemo = {
+  sha256: string
+  ranges: Array<{ start: number; end: number; call: number }>
 }
 
 const KNOWN = new Set(['list_dir', 'read_file', 'search', 'list_symbols', 'propose_patch'])
@@ -143,16 +153,44 @@ async function listDir(ctx: ToolRunContext, rel: string, signal?: AbortSignal): 
   return JSON.stringify({ ok: true, path: found.rel, entries })
 }
 
-function rememberRead(ctx: ToolRunContext, rel: string, sha: string, lines: number): void {
-  if (!ctx.reads || ctx.readCall === undefined) {
+function rememberSpan(ctx: ToolRunContext, rel: string, sha: string, start: number, end: number): void {
+  if (!ctx.reads || ctx.readCall === undefined || end < start) {
     return
   }
-  ctx.reads.set(rel, { sha256: sha, lines, call: ctx.readCall })
+  const prior = ctx.reads.get(rel)
+  const ranges = prior && prior.sha256 === sha ? [...prior.ranges] : []
+  ranges.push({ start, end, call: ctx.readCall })
+  ctx.reads.set(rel, { sha256: sha, ranges })
+}
+
+/** Номер вызова, если каждый номер от start до end уже был в ответе. Иначе null. */
+function coveredCall(ranges: ReadMemo['ranges'], start: number, end: number): number | null {
+  if (end < start) {
+    return null
+  }
+  const sorted = [...ranges].sort((a, b) => a.start - b.start || a.end - b.end)
+  let cursor = start
+  let since = 0
+  for (const range of sorted) {
+    if (range.end < cursor) {
+      continue
+    }
+    if (range.start > cursor) {
+      return null
+    }
+    since = Math.max(since, range.call)
+    cursor = range.end + 1
+    if (cursor > end) {
+      return since
+    }
+  }
+  return cursor > end ? since : null
 }
 
 /**
  * Диапазон как раньше: offset_line с 1, max_lines не выше READ_LINES_MAX.
- * sha256 — от всего файла, не от куска. Повтор в том же ходе с тем же хешем тела не отдаёт.
+ * sha256 — от всего файла, не от куска.
+ * unchanged — только если этот диапазон уже целиком ушёл в ответ read_file при том же хеше.
  */
 async function readFileTool(ctx: ToolRunContext, raw: z.infer<typeof readArgs>, signal?: AbortSignal): Promise<string> {
   if (signal?.aborted) {
@@ -182,30 +220,32 @@ async function readFileTool(ctx: ToolRunContext, raw: z.infer<typeof readArgs>, 
   }
   const sha = sha256Hex(read.bytes)
   const total = countLines(text)
+  const start = raw.offset_line ?? 1
+  const max = raw.max_lines ?? READ_LINES_MAX
+  const end = Math.min(total, start + max - 1)
   const prior = ctx.reads?.get(found.rel)
-  const same = raw.if_sha256 !== undefined ? raw.if_sha256 === sha : Boolean(prior && prior.sha256 === sha)
-  if (same) {
+  const shaHintOk = raw.if_sha256 === undefined || raw.if_sha256 === sha
+  const since = shaHintOk && prior && prior.sha256 === sha ? coveredCall(prior.ranges, start, end) : null
+  if (since !== null) {
     return JSON.stringify({
       ok: true,
       unchanged: true,
       path: found.rel,
       sha256: sha,
       lines: total,
-      since_call: prior?.call ?? 0,
+      since_call: since,
     })
   }
-  const offset = (raw.offset_line ?? 1) - 1
+  const offset = start - 1
   if (offset >= rows.length) {
-    rememberRead(ctx, found.rel, sha, total)
     return JSON.stringify({ ok: true, path: found.rel, text: '', lines: 0, sha256: sha, total_lines: total })
   }
-  const max = raw.max_lines ?? READ_LINES_MAX
   const slice = rows.slice(offset, offset + max)
   const body = slice.join('\n')
   if (Buffer.byteLength(body) > READ_CALL_MAX) {
     return fail('за вызов больше 64 КиБ')
   }
-  rememberRead(ctx, found.rel, sha, total)
+  rememberSpan(ctx, found.rel, sha, start, start + slice.length - 1)
   return JSON.stringify({
     ok: true,
     path: found.rel,
@@ -410,7 +450,7 @@ export const TOOL_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'read_file',
-      description: 'Прочитать диапазон текстового файла. Повтор с тем же sha256 возвращает только хеш, без тела.',
+      description: 'Прочитать диапазон текстового файла. Повтор уже отданного диапазона при том же sha256 возвращает только хеш, без тела.',
       parameters: {
         type: 'object',
         additionalProperties: false,

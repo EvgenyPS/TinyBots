@@ -155,8 +155,47 @@ async function readJson(res: Response): Promise<unknown> {
   }
 }
 
+const REPO_SEGMENT = /^[A-Za-z0-9_.-]+$/
+
+/** owner/name без `..` и без лишних сегментов. Иначе токен на чужой путь не уходит. */
+export function githubRepo(repo: string): string | null {
+  const parts = repo.split('/')
+  if (parts.length !== 2) {
+    return null
+  }
+  const [owner, name] = parts
+  if (!owner || !name || !REPO_SEGMENT.test(owner) || !REPO_SEGMENT.test(name)) {
+    return null
+  }
+  if (owner.includes('..') || name.includes('..') || owner === '.' || name === '.') {
+    return null
+  }
+  return `${owner}/${name}`
+}
+
+/** Только https://api.github.com. Чужой хост и http токен не получают. */
+export function githubApiBase(raw: string): string | null {
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'https:' || url.hostname !== 'api.github.com') {
+    return null
+  }
+  if (url.username.length > 0 || url.password.length > 0) {
+    return null
+  }
+  if (url.pathname !== '' && url.pathname !== '/') {
+    return null
+  }
+  return 'https://api.github.com'
+}
+
 async function githubGet(fetchImpl: FetchLike, url: string, token: string): Promise<{ status: number; header: string | null; body: unknown }> {
   const res = await fetchImpl(url, {
+    redirect: 'error',
     headers: {
       Accept: 'application/vnd.github+json',
       Authorization: `Bearer ${token}`,
@@ -387,7 +426,9 @@ export async function readCommitCi(input: {
   const token = input.token.trim()
   rememberSecret(token)
   const unknown = (detail: string): CommitCi => ({ status: 'unknown', detail })
-  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(input.repo) || !/^[0-9a-f]{7,64}$/i.test(input.sha)) {
+  const repo = githubRepo(input.repo)
+  const base = githubApiBase(input.apiBase)
+  if (!repo || !base || !/^[0-9a-f]{7,64}$/i.test(input.sha)) {
     return unknown('CI нет данных')
   }
   if (token.length === 0) {
@@ -398,8 +439,7 @@ export async function readCommitCi(input: {
     setTimeout(resolve, ms)
   }))
   const now = input.now ?? Date.now
-  const base = input.apiBase.replace(/\/+$/, '')
-  const root = `${base}/repos/${input.repo}`
+  const root = `${base}/repos/${repo}`
   try {
     const probe = await githubGet(fetchImpl, `${base}/user`, token)
     if (probe.status === 401) {
@@ -414,6 +454,19 @@ export async function readCommitCi(input: {
     if (rights !== 'read') {
       logSafe('git: ci права не чтение, проверки не читаем')
       return unknown('не проверялся')
+    }
+    const commit = await githubGet(fetchImpl, `${root}/commits/${input.sha}`, token)
+    if (commit.status === 404) {
+      logSafe('git: ci коммит не на GitHub, проверки не читаем')
+      return unknown('CI: коммит не запушен')
+    }
+    if (commit.status === 401) {
+      logSafe('git: ci 401')
+      return unknown('CI нет данных')
+    }
+    if (commit.status < 200 || commit.status >= 300) {
+      logSafe(`git: ci статус ${commit.status}`)
+      return unknown('CI нет данных')
     }
     const started = now()
     for (let attempt = 1; attempt <= CI_POLL_ATTEMPTS; attempt += 1) {
@@ -463,15 +516,20 @@ export async function loadGitSummary(input: {
 }): Promise<GitSummary> {
   const token = input.token.trim()
   rememberSecret(token)
-  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(input.repo)) {
+  const repo = githubRepo(input.repo)
+  if (!repo) {
     return emptyGit(null, null)
   }
   if (token.length === 0) {
-    return emptyGit(MISSING_WARNING, input.repo)
+    return emptyGit(MISSING_WARNING, repo)
+  }
+  const base = githubApiBase(input.apiBase)
+  if (!base) {
+    logSafe('git: адрес API отклонён')
+    return emptyGit(DOWN_WARNING, repo)
   }
   const fetchImpl = input.fetchImpl ?? fetch
-  const base = input.apiBase.replace(/\/+$/, '')
-  const root = `${base}/repos/${input.repo}`
+  const root = `${base}/repos/${repo}`
   try {
     const probe = await githubGet(fetchImpl, `${base}/user`, token)
     if (probe.status < 200 || probe.status >= 300) {

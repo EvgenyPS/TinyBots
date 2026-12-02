@@ -51,6 +51,7 @@ function mockCi(conclusion: 'success' | 'failure' | 'pending'): { fetchImpl: typ
   const fetchImpl = (async (url: string | URL, init?: RequestInit) => {
     urls.push(String(url))
     expect(init?.method ?? 'GET').toBe('GET')
+    expect(init?.redirect).toBe('error')
     expect(init?.body).toBeUndefined()
     const auth = new Headers(init?.headers).get('authorization') ?? ''
     expect(auth).toBe(`Bearer ${TOKEN}`)
@@ -102,7 +103,7 @@ test('зелёный CI отмечается, ветка и HEAD не двига
     patchSha: row?.patch_sha256 ?? '',
     now: NOW,
     by: 'owner',
-    ci: { repo: 'acme/demo', token: TOKEN, apiBase: 'https://example.test', fetchImpl: ci.fetchImpl, sleep: async () => undefined },
+    ci: { repo: 'acme/demo', token: TOKEN, apiBase: 'https://api.github.com', fetchImpl: ci.fetchImpl, sleep: async () => undefined },
   })
   expect(applied.ok).toBe(true)
   const saved = readProposal(data, id)
@@ -129,7 +130,7 @@ test('красный CI остаётся applied и не откатывает в
     patchSha: row?.patch_sha256 ?? '',
     now: NOW,
     by: 'owner',
-    ci: { repo: 'acme/demo', token: TOKEN, apiBase: 'https://example.test', fetchImpl: ci.fetchImpl },
+    ci: { repo: 'acme/demo', token: TOKEN, apiBase: 'https://api.github.com', fetchImpl: ci.fetchImpl },
   })
   expect(applied.ok).toBe(true)
   const saved = readProposal(data, id)
@@ -186,7 +187,7 @@ test('нет токена и 401 не становятся зелёными и �
       ci: {
         repo: 'acme/demo',
         token: TOKEN,
-        apiBase: 'https://example.test',
+        apiBase: 'https://api.github.com',
         fetchImpl: (async () => new Response(`no ${TOKEN}`, { status: 401 })) as typeof fetch,
       },
     })
