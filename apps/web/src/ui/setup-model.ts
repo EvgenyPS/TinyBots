@@ -7,7 +7,17 @@
  */
 
 import { stringify } from 'yaml'
-import { presetBaseUrl, sharedKeyEnv, type ProviderFields } from './bot-presets'
+import {
+  CONTEXT_LIMIT_DEFAULT,
+  capabilityCeiling,
+  contextCeiling,
+  defaultCapabilities,
+  presetBaseUrl,
+  sharedKeyEnv,
+  showCustomModel,
+  type ModelCaps,
+  type ProviderFields,
+} from './bot-presets'
 
 export type Step = {
   id: string
@@ -56,6 +66,11 @@ export type BotForm = {
   baseUrlTouched: boolean
   apiKeyEnv: string
   apiKeyEnvTouched: boolean
+  /** Лимит контекста в токенах. По умолчанию 64K, не больше потолка модели. */
+  contextLimit: number
+  contextTouched: boolean
+  capabilities: ModelCaps
+  capabilitiesTouched: boolean
   extraOpen: boolean
   projectTools: ToolLevel
   applyMode: 'git' | 'files'
@@ -287,6 +302,10 @@ export function emptyBot(): BotForm {
     baseUrlTouched: false,
     apiKeyEnv: '',
     apiKeyEnvTouched: false,
+    contextLimit: CONTEXT_LIMIT_DEFAULT,
+    contextTouched: false,
+    capabilities: { text: true, image_input: false, video_input: false },
+    capabilitiesTouched: false,
     extraOpen: false,
     projectTools: 'off',
     applyMode: 'files',
@@ -314,7 +333,25 @@ export function fieldsOf(bot: BotForm): ProviderFields {
 }
 
 export function withFields(bot: BotForm, fields: ProviderFields): BotForm {
-  return { ...bot, ...fields }
+  return alignLimits({ ...bot, ...fields })
+}
+
+/** Лимит не выше модели. Недоступную возможность выключаем. Не тронутые флаги берём из пресета. */
+export function alignLimits(bot: BotForm): BotForm {
+  const custom = showCustomModel(fieldsOf({ ...bot }))
+  const max = contextCeiling(bot.provider, bot.model, custom)
+  const ceiling = capabilityCeiling(bot.provider, bot.model, custom)
+  const base = bot.capabilitiesTouched ? bot.capabilities : defaultCapabilities(bot.provider, bot.model, custom)
+  const asked = bot.contextTouched ? bot.contextLimit : Math.min(bot.contextLimit, CONTEXT_LIMIT_DEFAULT)
+  return {
+    ...bot,
+    contextLimit: Math.min(asked, max),
+    capabilities: {
+      text: true,
+      image_input: ceiling.image_input && base.image_input,
+      video_input: ceiling.video_input && base.video_input,
+    },
+  }
 }
 
 /** Ошибка в свёрнутом блоке: раскрываем его, иначе человек не увидит поле. */
@@ -549,10 +586,13 @@ export function buildConfig(form: Form): { ok: true; config: Record<string, unkn
       row.executor_for_merge = true
     }
     if (bot.api) {
-      row.instructions = bot.instructions.trim()
-      row.provider = bot.provider.trim()
-      row.model = bot.model.trim()
-      row.api_key_env = sharedKeyEnv(bot.provider, form.otherKeyEnv)
+      const aligned = alignLimits(bot)
+      row.instructions = aligned.instructions.trim()
+      row.provider = aligned.provider.trim()
+      row.model = aligned.model.trim()
+      row.context_limit = aligned.contextLimit
+      row.capabilities = aligned.capabilities
+      row.api_key_env = sharedKeyEnv(aligned.provider, form.otherKeyEnv)
       if (skip) {
         row.project_tools = 'off'
       } else {

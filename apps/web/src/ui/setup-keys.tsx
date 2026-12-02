@@ -1,25 +1,42 @@
 /**
  * FILE: apps/web/src/ui/setup-keys.tsx
  * НАЗНАЧЕНИЕ: шаг «Ключи». Один ключ на провайдера, тот же POST /api/secrets, что окно «Ключи».
- * ВХОД: csrf и какие провайдеры включены. ВЫХОД: пометки «сохранён» без значения ключа в state.
- * Поле неконтролируемое: значение живёт в DOM и очищается после ответа. Сеть к провайдеру не ходим.
+ * ВХОД: csrf и какие провайдеры включены. ВЫХОД: пометки «сохранён» и id моделей, без значения ключа.
+ * Поле неконтролируемое: значение живёт в DOM и очищается после ответа.
+ * «Проверить» зовёт POST /api/secrets/check. Сервер сам ходит в /models.
  */
 
-import { CheckCircleIcon, EyeIcon, EyeSlashIcon, KeyIcon, ShieldCheckIcon } from '@heroicons/react/24/outline'
+import { CheckCircleIcon, EyeIcon, EyeSlashIcon, KeyIcon, ShieldCheckIcon, SignalSlashIcon, XCircleIcon } from '@heroicons/react/24/outline'
 import { useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { PROVIDER_KEY_ENV, PROVIDER_LABEL, listedModels, presetBaseUrl, sharedKeyEnv } from './bot-presets'
 import { ProviderIcon } from './provider-icon'
 
 export type KeyId = 'deepseek' | 'qwen' | 'xai' | 'other'
 
-export type KeyState = 'idle' | 'checking' | 'saved' | 'missing'
+export type KeyState =
+  | 'idle'
+  | 'checking'
+  | 'saved'
+  | 'missing'
+  | 'unauthorized'
+  | 'network'
+  | 'timeout'
+  | 'not_https'
+  | 'redirect'
+  | 'private'
+  | 'rate_limited'
+
+export type ModelCatalog = { source: 'live' | 'fallback'; ids: string[] }
 
 const ORDER: KeyId[] = ['deepseek', 'qwen', 'xai', 'other']
+
+const URL_CODES = new Set<KeyState>(['not_https', 'redirect', 'private'])
 
 function hostOf(url: string): string | null {
   try {
@@ -33,6 +50,74 @@ function hostOf(url: string): string | null {
   }
 }
 
+function isKeyId(value: string): value is KeyId {
+  return value === 'deepseek' || value === 'qwen' || value === 'xai' || value === 'other'
+}
+
+function codeOf(body: unknown): KeyState | null {
+  if (!body || typeof body !== 'object' || !('code' in body)) {
+    return null
+  }
+  const code = (body as { code?: unknown }).code
+  if (typeof code !== 'string') {
+    return null
+  }
+  if (
+    code === 'missing' || code === 'unauthorized' || code === 'network' || code === 'timeout'
+    || code === 'not_https' || code === 'redirect' || code === 'private' || code === 'rate_limited'
+  ) {
+    return code
+  }
+  return null
+}
+
+function stringIds(body: unknown): string[] {
+  if (!body || typeof body !== 'object' || !('models' in body)) {
+    return []
+  }
+  const models = (body as { models?: unknown }).models
+  if (!Array.isArray(models)) {
+    return []
+  }
+  return models.filter((item): item is string => typeof item === 'string' && item.length > 0 && item.length <= 128)
+}
+
+function statusText(id: KeyId, state: KeyState, catalog: ModelCatalog | undefined): string {
+  const label = PROVIDER_LABEL[id] ?? id
+  if (state === 'checking') {
+    return `Проверяем у ${label}… обычно пара секунд`
+  }
+  if (state === 'saved' && catalog?.source === 'live') {
+    return `Ключ работает · доступно ${catalog.ids.length} моделей`
+  }
+  if (state === 'saved') {
+    const count = catalog?.ids.length ?? listedModels(id).length
+    return `Ключ работает · запасной список, ${count} моделей`
+  }
+  if (state === 'unauthorized') {
+    return 'Провайдер не принял ключ. Проверьте, что он скопирован целиком.'
+  }
+  if (state === 'network' || state === 'timeout') {
+    return `Не удалось связаться с ${label}. Проверьте интернет и повторите.`
+  }
+  if (state === 'rate_limited') {
+    return `${label} просит подождать. Список моделей не обновлён.`
+  }
+  if (state === 'not_https') {
+    return 'Адрес должен начинаться с https://. http и другие схемы не принимаются.'
+  }
+  if (state === 'redirect') {
+    return 'Адрес отвечает редиректом. Укажите конечный https-адрес без переадресации.'
+  }
+  if (state === 'private') {
+    return 'Этот адрес локальный или частный, к нему обращаться нельзя. Укажите публичный https.'
+  }
+  if (state === 'idle') {
+    return 'Ключ ещё не проверен'
+  }
+  return 'Ключ ещё не сохранён'
+}
+
 export function KeysStep({
   csrf,
   enabled,
@@ -42,6 +127,8 @@ export function KeysStep({
   otherBaseUrl,
   otherKeyEnv,
   setOther,
+  catalog,
+  onCatalog,
 }: {
   csrf: string
   enabled: Record<KeyId, boolean>
@@ -51,21 +138,30 @@ export function KeysStep({
   otherBaseUrl: string
   otherKeyEnv: string
   setOther: (patch: { otherBaseUrl?: string; otherKeyEnv?: string }) => void
+  catalog: Partial<Record<KeyId, ModelCatalog>>
+  onCatalog: (id: KeyId, next: ModelCatalog) => void
 }) {
   const fields = useRef<Partial<Record<KeyId, HTMLInputElement | null>>>({})
   const [shown, setShown] = useState<Partial<Record<KeyId, boolean>>>({})
   const [note, setNote] = useState<Partial<Record<KeyId, string>>>({})
 
+  function useFallback(id: KeyId) {
+    onCatalog(id, { source: 'fallback', ids: [...listedModels(id)] })
+  }
+
   async function check(id: KeyId) {
     const name = sharedKeyEnv(id, otherKeyEnv)
     const base = id === 'other' ? otherBaseUrl.trim() : presetBaseUrl(id)
     if (id === 'other' && !base.startsWith('https://')) {
-      setNote((prev) => ({ ...prev, other: 'Адрес должен начинаться с https://. http и другие схемы не принимаются.' }))
+      setStatus(id, 'not_https')
+      setNote((prev) => ({ ...prev, other: '' }))
+      useFallback(id)
       return
     }
     const host = hostOf(base)
     if (!host) {
-      setNote((prev) => ({ ...prev, [id]: 'Адрес API не подходит для ключа.' }))
+      setStatus(id, 'not_https')
+      useFallback(id)
       return
     }
     const input = fields.current[id]
@@ -110,9 +206,10 @@ export function KeysStep({
       } else if (input) {
         input.value = ''
       }
-      // Проверка принимает только три встроенных имени. «Другой» уже записан через POST /api/secrets.
+      // «Другой» в эту ручку не входит: имя не из трёх пресетов, запасного списка нет.
       if (name !== 'DEEPSEEK_API_KEY' && name !== 'QWEN_API_KEY' && name !== 'XAI_API_KEY') {
         setStatus(id, value.trim().length > 0 ? 'saved' : status[id])
+        useFallback(id)
         if (value.trim().length === 0) {
           setNote((prev) => ({ ...prev, [id]: 'Проверка принимает только DEEPSEEK_API_KEY, QWEN_API_KEY и XAI_API_KEY.' }))
         }
@@ -131,16 +228,27 @@ export function KeysStep({
         return
       }
       const ok = body && typeof body === 'object' && (body as { ok?: unknown }).ok === true
-      setStatus(id, ok ? 'saved' : 'missing')
-      if (!ok) {
-        setNote((prev) => ({ ...prev, [id]: 'Ключ ещё не сохранён' }))
+      const source = body && typeof body === 'object' && (body as { source?: unknown }).source === 'live' ? 'live' : 'fallback'
+      const ids = stringIds(body)
+      if (ok && source === 'live' && ids.length > 0) {
+        setStatus(id, 'saved')
+        onCatalog(id, { source: 'live', ids })
+        return
       }
+      if (ok) {
+        setStatus(id, 'saved')
+        useFallback(id)
+        return
+      }
+      const code = codeOf(body) ?? 'network'
+      setStatus(id, code)
+      useFallback(id)
     } catch {
       if (input) {
         input.value = ''
       }
-      setStatus(id, 'missing')
-      setNote((prev) => ({ ...prev, [id]: 'Лаунчер не ответил' }))
+      setStatus(id, 'network')
+      useFallback(id)
     }
   }
 
@@ -149,8 +257,11 @@ export function KeysStep({
       {ORDER.map((id) => {
         const on = enabled[id]
         const name = sharedKeyEnv(id, otherKeyEnv)
-        const models = listedModels(id)
         const state = status[id]
+        const row = catalog[id]
+        const chips = state === 'saved' && row?.source === 'live' ? row.ids : listedModels(id)
+        const stale = state !== 'checking' && state !== 'idle' && !(state === 'saved' && row?.source === 'live')
+        const urlError = id === 'other' && URL_CODES.has(state)
         return (
           <section key={id} className={on ? 'flex flex-col gap-3 rounded-2xl border border-border bg-card p-4' : 'flex items-center gap-3 rounded-2xl border border-border px-4 py-3'} data-testid={`provider-card-${id}`}>
             <div className="flex items-center gap-3">
@@ -169,7 +280,7 @@ export function KeysStep({
                   <div className="wz-pair">
                     <div className="flex flex-col gap-1.5">
                       <Label htmlFor="other-base">Адрес API (base_url)</Label>
-                      <Input id="other-base" className="wz-mono" data-testid="other-base-url" value={otherBaseUrl} autoComplete="off" aria-invalid={note.other?.includes('https') ? true : undefined} onChange={(event) => setOther({ otherBaseUrl: event.target.value })} />
+                      <Input id="other-base" className="wz-mono" data-testid="other-base-url" value={otherBaseUrl} autoComplete="off" aria-invalid={urlError || undefined} onChange={(event) => setOther({ otherBaseUrl: event.target.value })} />
                     </div>
                     <div className="flex flex-col gap-1.5">
                       <Label htmlFor="other-key-name">Имя переменной ключа</Label>
@@ -182,7 +293,7 @@ export function KeysStep({
                   <Badge variant="mono" className="wz-mono">{name || PROVIDER_KEY_ENV[id]}</Badge>
                 </div>
                 {state === 'saved' ? (
-                  <div className="flex h-10 items-center gap-2 rounded-md border border-[var(--ok-border)] bg-[var(--ok-bg)] px-3 text-sm" data-testid={`key-status-${id}`} role="status">
+                  <div className="flex h-10 items-center gap-2 rounded-md border border-[var(--ok-border)] bg-[var(--ok-bg)] px-3 text-sm">
                     <CheckCircleIcon className="size-4 text-[var(--ok)]" />
                     <span>Сохранён в «Ключах»</span>
                     <span className="tracking-widest">••••••••</span>
@@ -201,6 +312,7 @@ export function KeysStep({
                         autoCapitalize="off"
                         placeholder="Вставьте ключ"
                         readOnly={state === 'checking'}
+                        aria-invalid={state === 'unauthorized' || undefined}
                         aria-describedby={`key-status-${id}`}
                         onKeyDown={(event) => {
                           if (event.key === 'Enter') {
@@ -219,17 +331,31 @@ export function KeysStep({
                     </Button>
                   </div>
                 )}
-                <p id={`key-status-${id}`} className="flex min-h-5 items-center gap-1.5 text-[13px] text-muted-foreground" role="status" data-testid={state === 'saved' ? undefined : `key-status-${id}`}>
-                  {state === 'checking' ? <span className="tb-spin inline-block size-4" /> : <KeyIcon className="size-3.5" />}
-                  {state === 'checking' ? `Проверяем у ${PROVIDER_LABEL[id]}…` : null}
-                  {state === 'saved' ? 'Ключ сохранён · проверка подключится с обновлением моделей' : null}
-                  {state === 'idle' ? 'Ключ ещё не проверен' : null}
-                  {state === 'missing' ? (note[id] || 'Ключ ещё не сохранён') : null}
+                <p id={`key-status-${id}`} className="flex min-h-5 items-center gap-1.5 text-[13px] text-muted-foreground" role="status" aria-live="polite" data-testid={`key-status-${id}`}>
+                  {state === 'checking' ? <span className="tb-spin inline-block size-4" /> : null}
+                  {state === 'saved' ? <CheckCircleIcon className="size-3.5 text-[var(--ok)]" /> : null}
+                  {state === 'unauthorized' || URL_CODES.has(state) ? <XCircleIcon className="size-3.5 text-destructive" /> : null}
+                  {state === 'network' || state === 'timeout' || state === 'rate_limited' ? <SignalSlashIcon className="size-3.5" /> : null}
+                  {state === 'idle' || state === 'missing' ? <KeyIcon className="size-3.5" /> : null}
+                  <span>{state === 'missing' && note[id] ? note[id] : statusText(id, state, row)}</span>
+                  {state === 'network' || state === 'timeout' ? (
+                    <Button variant="link" type="button" onClick={() => void check(id)}>Повторить</Button>
+                  ) : null}
                 </p>
-                {state === 'saved' ? (
+                {state === 'checking' ? (
+                  <div className="flex gap-1.5" data-testid={`models-loading-${id}`}>
+                    <Skeleton className="h-[22px] w-24 rounded-full" />
+                    <Skeleton className="h-[22px] w-28 rounded-full" />
+                  </div>
+                ) : null}
+                {state !== 'idle' && state !== 'checking' ? (
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {models.map((model) => <span key={model} className="wz-mono inline-flex h-[22px] items-center rounded-full border border-border bg-muted px-2 text-[11.5px]">{model}</span>)}
-                    <Badge data-testid={`models-stale-${id}`}>{models.length > 0 ? 'список не обновлён' : 'список не обновлён · укажите модель на шаге «Команда»'}</Badge>
+                    {chips.map((model) => <span key={model} className="wz-mono inline-flex h-[22px] items-center rounded-full border border-border bg-muted px-2 text-[11.5px]" data-testid={`model-chip-${id}`}>{model}</span>)}
+                    {stale ? (
+                      <Badge data-testid={`models-stale-${id}`}>
+                        {id === 'other' || chips.length === 0 ? 'список не обновлён · укажите модель на шаге «Команда»' : 'список не обновлён'}
+                      </Badge>
+                    ) : null}
                   </div>
                 ) : null}
               </div>
@@ -240,8 +366,19 @@ export function KeysStep({
       <p className="rounded-xl border border-border px-4 py-3 text-[13px] text-muted-foreground">Grok Bot · Без ключа, всегда доступен. Папку проекта не видит. <Badge>готов</Badge></p>
       <p className="flex gap-2 rounded-xl bg-muted px-3.5 py-3 text-[12.5px] text-muted-foreground">
         <ShieldCheckIcon className="mt-0.5 size-4 shrink-0" />
-        Ключ не попадает в лог, адрес страницы и config.yaml. Поле проверяет, что ключ сохранён, и сразу очищается. Поменять ключ можно в окне «Ключи».
+        Ключ не попадает в лог, адрес страницы и config.yaml. Поле проверяет ключ и сразу очищается. Поменять ключ можно в окне «Ключи».
       </p>
     </div>
   )
+}
+
+export function catalogProvider(provider: string, catalog: Partial<Record<string, ModelCatalog>>): { ids: readonly string[]; live: boolean } {
+  if (!isKeyId(provider)) {
+    return { ids: listedModels(provider), live: false }
+  }
+  const row = catalog[provider]
+  if (row?.source === 'live' && row.ids.length > 0) {
+    return { ids: row.ids, live: true }
+  }
+  return { ids: listedModels(provider), live: false }
 }

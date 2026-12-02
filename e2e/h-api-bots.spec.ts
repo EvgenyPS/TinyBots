@@ -29,7 +29,7 @@ test('H1 и H8: Нора в орбите, у главного проекта и 
     const bit = body.bots.find((bot) => bot.id === 'bitk')
     expect(nora?.name).toBe('Нора')
     expect(nora?.transport).toBe('api')
-    expect(nora?.model).toBe('deepseek-chat')
+    expect(nora?.model).toBe('deepseek-flash')
     expect(bit?.transport).toBe('grok')
     expect(bit?.model).toBeNull()
     await page.goto(base)

@@ -4,6 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import { LLM_PRESET_BASE_URL } from '../../packages/schema/src/config.ts'
+import { CONTEXT_LIMIT_DEFAULT, MODEL_PRESETS, UNKNOWN_MODEL_CONTEXT } from '../../packages/schema/src/models.ts'
 
 const webRoot = path.dirname(fileURLToPath(import.meta.url))
 
@@ -26,7 +27,13 @@ function llmPresetBaseUrl(): Plugin {
       if (id !== virtual) {
         return undefined
       }
-      return `export const LLM_PRESET_BASE_URL = ${JSON.stringify(LLM_PRESET_BASE_URL)}\n`
+      return [
+        `export const LLM_PRESET_BASE_URL = ${JSON.stringify(LLM_PRESET_BASE_URL)}`,
+        `export const MODEL_PRESETS = ${JSON.stringify(MODEL_PRESETS)}`,
+        `export const CONTEXT_LIMIT_DEFAULT = ${CONTEXT_LIMIT_DEFAULT}`,
+        `export const UNKNOWN_MODEL_CONTEXT = ${UNKNOWN_MODEL_CONTEXT}`,
+        '',
+      ].join('\n')
     },
   }
 }

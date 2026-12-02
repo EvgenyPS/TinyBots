@@ -54,3 +54,9 @@ export function completionsUrl(base: string): string {
   const trimmed = base.endsWith('/') ? base : `${base}/`
   return new URL('chat/completions', trimmed).href
 }
+
+/** Тот же способ склеить путь, что у chat/completions. Редирект на /v1 не добавляем. */
+export function modelsUrl(base: string): string {
+  const trimmed = base.endsWith('/') ? base : `${base}/`
+  return new URL('models', trimmed).href
+}

@@ -28,6 +28,7 @@ export {
   avatarColorSchema,
   avatarIdSchema,
   applyModeSchema,
+  botCapabilitiesSchema,
   botSchema,
   configSchema,
   grokBotSchema,
@@ -38,6 +39,17 @@ export {
   type GrokBot,
   type LauncherConfig,
 } from './config.js'
+export {
+  CONTEXT_LIMIT_DEFAULT,
+  MODEL_PRESETS,
+  UNKNOWN_MODEL_CONTEXT,
+  clampContextLimit,
+  modelContextMax,
+  modelPreset,
+  type ModelCapabilities,
+  type ModelPreset,
+  type PresetProvider,
+} from './models.js'
 export { wakeCountSchema, type WakeCount } from './wake.js'
 export {
   PROPOSAL_STATES,

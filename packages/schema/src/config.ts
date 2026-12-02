@@ -10,6 +10,7 @@
 import { z } from 'zod'
 import { inspectBaseUrl } from './base-url.js'
 import { containedPathSchema, idSchema, isProjectFolderPath, isSafeDataDir, schemaVersionSchema } from './common.js'
+import { CONTEXT_LIMIT_DEFAULT } from './models.js'
 
 const wakeSchema = z.enum(['mentioned_only'])
 const replySchema = z.enum(['short', 'long'])
@@ -24,7 +25,7 @@ export const API_KEY_ENV_PATTERN = /^[A-Z][A-Z0-9_]*_API_KEY$/
 export const LLM_PRESET_BASE_URL = {
   deepseek: 'https://api.deepseek.com',
   qwen: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-  /** Минимальный пресет Grok (xAI). Список моделей пустой до живого /models. */
+  /** Пресет Grok (xAI). Запасной список моделей — grok-4.7, grok-4.6, grok-4.5. */
   xai: 'https://api.x.ai/v1',
 } as const
 
@@ -82,6 +83,16 @@ export const projectToolsSchema = z.enum(['off', 'read', 'propose'])
 /** Как применять правку этого бота. Нет поля — сервер сам берёт git, если в папке есть репозиторий. */
 export const applyModeSchema = z.enum(['git', 'files'])
 
+/**
+ * Что боту разрешено просить у модели. Нет поля — только текст.
+ * Вложения в этой версии не ходят в запрос: флаги только записываются.
+ */
+export const botCapabilitiesSchema = z.strictObject({
+  text: z.boolean().default(true),
+  image_input: z.boolean().default(false),
+  video_input: z.boolean().default(false),
+}).default({ text: true, image_input: false, video_input: false })
+
 export const apiBotSchema = z.strictObject({
   ...botCommon,
   instructions: z.string().min(1),
@@ -91,6 +102,9 @@ export const apiBotSchema = z.strictObject({
   api_key_env: z.string().regex(API_KEY_ENV_PATTERN, 'имя переменной *_API_KEY'),
   project_tools: projectToolsSchema.default('off'),
   apply_mode: applyModeSchema.optional(),
+  /** Сколько токенов истории брать в запрос. Нет поля — 64K, не больше потолка модели режет сервер. */
+  context_limit: z.number().int().positive().max(2_000_000).default(CONTEXT_LIMIT_DEFAULT),
+  capabilities: botCapabilitiesSchema,
 }).superRefine((bot, ctx) => {
   const base = bot.base_url ?? officialBaseUrl(bot.provider)
   if (base === undefined || !inspectBaseUrl(base).ok) {

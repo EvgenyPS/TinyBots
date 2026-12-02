@@ -46,7 +46,7 @@ import '../wizard-motion.css'
 import { BotAvatar } from './bot-avatar'
 import { PROVIDER_LABEL } from './bot-presets'
 import { TeamStep } from './setup-bots'
-import { KeysStep, type KeyId, type KeyState } from './setup-keys'
+import { KeysStep, type KeyId, type KeyState, type ModelCatalog } from './setup-keys'
 import {
   EXTRA_PROBLEMS,
   KNOWN,
@@ -115,6 +115,7 @@ export function SetupWizard() {
   const [returnTo, setReturnTo] = useState<'review' | 'team' | null>(null)
   const [enabled, setEnabled] = useState<Record<KeyId, boolean>>({ deepseek: true, qwen: false, xai: false, other: false })
   const [keyStatus, setKeyStatus] = useState<Record<KeyId, KeyState>>({ deepseek: 'idle', qwen: 'idle', xai: 'idle', other: 'idle' })
+  const [catalog, setCatalog] = useState<Partial<Record<KeyId, ModelCatalog>>>({})
   const [theme, setTheme] = useState<'light' | 'dark'>('light')
   const [layer, setLayer] = useState<HTMLDivElement | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
@@ -582,6 +583,8 @@ export function SetupWizard() {
                           otherBaseUrl={form.otherBaseUrl}
                           otherKeyEnv={form.otherKeyEnv}
                           setOther={(patch) => setForm((prev) => ({ ...prev, ...patch }))}
+                          catalog={catalog}
+                          onCatalog={(id, next) => setCatalog((prev) => ({ ...prev, [id]: next }))}
                         />
                       ) : null}
                       {info && step?.id === 'team' ? (
@@ -598,6 +601,7 @@ export function SetupWizard() {
                           commitBotId={commitBotId}
                           idError={error}
                           keyReady={keyReady}
+                          catalog={catalog}
                           onAddKey={(provider) => {
                             if (provider === 'deepseek' || provider === 'qwen' || provider === 'xai' || provider === 'other') {
                               setEnabled((prev) => ({ ...prev, [provider]: true }))

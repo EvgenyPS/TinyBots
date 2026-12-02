@@ -13,7 +13,7 @@ bots:
     role: "справка"
     instructions: "Отвечай по карточке задачи. Чужие чаты не пересказывай."
     provider: deepseek
-    model: deepseek-chat
+    model: deepseek-flash
     base_url: "https://api.deepseek.com"
     api_key_env: DEEPSEEK_API_KEY
     project_tools: "off"

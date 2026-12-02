@@ -7,12 +7,13 @@
  * Пробуждение — отправка брифа. Счётчик на диске, четвёртый ход при лимите 3 до модели не доходит.
  */
 
-import { isApiBot, type ApiBot, type ChatMessage, type LauncherConfig } from '@tinybots/schema'
+import { clampContextLimit, isApiBot, type ApiBot, type ChatMessage, type LauncherConfig } from '@tinybots/schema'
 import { composeBrief } from '../briefs/compose.js'
 import type { LeadBot } from '../briefs/lead.js'
 import { loadConfigAt, resolveDataDir, selectConfigRequest, type ConfigFailure } from '../config/load.js'
 import type { LaunchOptions } from '../launcher/view.js'
 import { completeChat, type LlmResult } from './client.js'
+import { buildModelMessages } from './context.js'
 import { openTools } from '../tools/access.js'
 import { runToolLoop } from '../tools/loop.js'
 import { redact } from '../redact.js'
@@ -171,6 +172,9 @@ async function speak(
     replyLimit,
     secrets: visible,
   })
+  const history = scope ? readChat(scope.dataDir, bot.id).messages : []
+  const limit = clampContextLimit(bot.provider, bot.model, bot.context_limit ?? 65_536)
+  const messages = buildModelMessages({ system, history, user, limit })
   const channel = scope && visible.length > 0
     ? {
       definition: httpToolDefinition(visible),
@@ -205,6 +209,7 @@ async function speak(
       model: bot.model,
       system,
       user,
+      messages,
       fetchImpl: deps.fetchImpl,
       lookup: deps.lookup,
       sleep: deps.sleep,
@@ -217,6 +222,8 @@ async function speak(
     model: bot.model,
     system,
     user,
+    messages,
+    contextLimit: limit,
     ctx: gate && gate.ok ? gate.ctx : undefined,
     offerPropose: gate && gate.ok ? gate.offerPropose : false,
     channel: channel ?? undefined,

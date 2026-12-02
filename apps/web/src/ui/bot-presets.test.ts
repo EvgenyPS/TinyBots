@@ -9,6 +9,9 @@ import { expect, test } from 'vitest'
 import {
   CUSTOM_MODEL,
   applyProvider,
+  capabilityCeiling,
+  contextCeiling,
+  defaultCapabilities,
   editBaseUrl,
   editCustomModel,
   editKeyEnv,
@@ -39,15 +42,16 @@ test('адреса берутся из пресета схемы, своего �
   expect(presetBaseUrl('qwen')).toBe(LLM_PRESET_BASE_URL.qwen)
   expect(presetBaseUrl('xai')).toBe(LLM_PRESET_BASE_URL.xai)
   expect(presetBaseUrl('other')).toBe('')
-  expect(listedModels('xai')).toEqual([])
+  expect(listedModels('xai')).toEqual(['grok-4.7', 'grok-4.6', 'grok-4.5'])
+  expect(listedModels('deepseek')).toEqual(['deepseek-flash', 'deepseek-v4-pro'])
 })
 
 test('смена провайдера заполняет модель, имя ключа и base_url', () => {
   const deepseek = fresh('deepseek')
-  expect(deepseek.model).toBe('deepseek-chat')
+  expect(deepseek.model).toBe('deepseek-flash')
   expect(deepseek.apiKeyEnv).toBe('DEEPSEEK_API_KEY')
   expect(deepseek.baseUrl).toBe(LLM_PRESET_BASE_URL.deepseek)
-  expect(modelSelectValue(deepseek)).toBe('deepseek-chat')
+  expect(modelSelectValue(deepseek)).toBe('deepseek-flash')
 
   const qwen = applyProvider(deepseek, 'qwen')
   expect(qwen.model).toBe('qwen4-max')
@@ -74,10 +78,10 @@ test('ручная правка не затирается сменой моде�
   let fields = fresh('deepseek')
   fields = editBaseUrl(fields, 'https://model.example/v1')
   fields = editKeyEnv(fields, 'MY_BOT_API_KEY')
-  fields = selectListedModel(fields, 'deepseek-reasoner')
+  fields = selectListedModel(fields, 'deepseek-v4-pro')
   expect(fields.baseUrl).toBe('https://model.example/v1')
   expect(fields.apiKeyEnv).toBe('MY_BOT_API_KEY')
-  expect(fields.model).toBe('deepseek-reasoner')
+  expect(fields.model).toBe('deepseek-v4-pro')
 
   fields = editCustomModel(fields, 'my-model')
   expect(fields.baseUrl).toBe('https://model.example/v1')
@@ -91,12 +95,27 @@ test('ручная правка не затирается сменой моде�
 })
 
 test('нетронутый адрес обновляется, тронутая модель остаётся', () => {
-  let fields = selectListedModel(fresh('deepseek'), 'deepseek-reasoner')
+  let fields = selectListedModel(fresh('deepseek'), 'deepseek-v4-pro')
   fields = applyProvider(fields, 'qwen')
-  expect(fields.model).toBe('deepseek-reasoner')
+  expect(fields.model).toBe('deepseek-v4-pro')
   expect(fields.baseUrl).toBe(LLM_PRESET_BASE_URL.qwen)
   expect(fields.apiKeyEnv).toBe('QWEN_API_KEY')
   expect(showCustomModel(fields)).toBe(true)
+})
+
+test('старый id остаётся своей моделью, потолок и возможности берутся из пресета', () => {
+  const stale = selectListedModel(fresh('deepseek'), 'deepseek-chat')
+  expect(modelSelectValue(stale)).toBe(CUSTOM_MODEL)
+  expect(stale.model).toBe('deepseek-chat')
+  expect(contextCeiling('deepseek', 'deepseek-flash', false)).toBe(1_000_000)
+  expect(contextCeiling('deepseek', 'deepseek-chat', true)).toBe(65_536)
+  expect(contextCeiling('xai', 'grok-4.7', false)).toBe(500_000)
+  expect(defaultCapabilities('deepseek', 'deepseek-flash', false).image_input).toBe(true)
+  expect(defaultCapabilities('deepseek', 'deepseek-flash', false).video_input).toBe(false)
+  expect(defaultCapabilities('deepseek', 'deepseek-v4-pro', false)).toEqual({ text: true, image_input: false, video_input: false })
+  expect(capabilityCeiling('qwen', 'qwen4-max', false).video_input).toBe(true)
+  expect(defaultCapabilities('other', '', true)).toEqual({ text: true, image_input: false, video_input: false })
+  expect(capabilityCeiling('other', 'my-model', true).video_input).toBe(true)
 })
 
 test('провайдер без пресета очищает только нетронутые поля', () => {

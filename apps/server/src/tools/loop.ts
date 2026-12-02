@@ -9,6 +9,7 @@
  */
 
 import { completeChat, type ChatTurnMessage, type TokenUsage, type ToolCall } from '../llm/client.js'
+import { trimContext } from '../llm/context.js'
 import { redact } from '../redact.js'
 import { runTool, toolDefinitions, type ToolRunContext } from './call.js'
 import {
@@ -110,16 +111,21 @@ export async function runToolLoop(input: {
   lookup?: Resolver
   sleep?: (ms: number) => Promise<void>
   timeoutMs?: number
+  /** Уже обрезанная история. Без неё ход — система и один user, как раньше. */
+  messages?: ChatTurnMessage[]
+  /** Потолок токенов. Нет числа — повторно не режем, так устроены старые тесты. */
+  contextLimit?: number
 }): Promise<LoopResult> {
   const sleep = input.sleep ?? ((ms: number) => new Promise((resolve) => {
     setTimeout(resolve, ms)
   }))
   const deadline = new AbortController()
   const killer = setTimeout(() => deadline.abort(), TURN_DEADLINE_MS)
-  const messages: ChatTurnMessage[] = [
+  const messages: ChatTurnMessage[] = input.messages ? [...input.messages] : [
     { role: 'system', content: input.system },
     { role: 'user', content: input.user },
   ]
+  const pack = () => (input.contextLimit === undefined ? messages : trimContext(messages, input.contextLimit))
   const tools = [
     ...(input.ctx ? toolDefinitions(input.ctx.level, input.offerPropose) : []),
     ...(input.channel ? [input.channel.definition] : []),
@@ -141,7 +147,7 @@ export async function runToolLoop(input: {
         model: input.model,
         system: input.system,
         user: input.user,
-        messages,
+        messages: pack(),
         tools,
         fetchImpl: input.fetchImpl,
         lookup: input.lookup,
@@ -166,7 +172,7 @@ export async function runToolLoop(input: {
       })
       for (const call of spoken.toolCalls) {
         if (calls >= TOOL_CALL_LIMIT || output >= TOOL_OUTPUT_LIMIT) {
-          return finishLimit(input, messages, tools, usage, requests, calls >= TOOL_CALL_LIMIT ? 'больше 16 вызовов' : 'вывод больше 256 КиБ', deadline.signal, sleep)
+          return finishLimit(input, messages, tools, usage, requests, calls >= TOOL_CALL_LIMIT ? 'больше 16 вызовов' : 'вывод больше 256 КиБ', deadline.signal, sleep, input.contextLimit)
         }
         calls += 1
         let raw: string
@@ -185,7 +191,7 @@ export async function runToolLoop(input: {
         const shown = `${TOOL_DATA_MARK}\n${maskToolText(redact(raw))}`
         output += Buffer.byteLength(shown)
         if (output > TOOL_OUTPUT_LIMIT) {
-          return finishLimit(input, messages, tools, usage, requests, 'вывод больше 256 КиБ', deadline.signal, sleep)
+          return finishLimit(input, messages, tools, usage, requests, 'вывод больше 256 КиБ', deadline.signal, sleep, input.contextLimit)
         }
         const made = raw.includes('"id":"') ? /"id":"([a-z0-9-]{1,64})"/.exec(raw) : null
         if (made?.[1] && raw.includes('"ok":true') && call.name === 'propose_patch') {
@@ -218,6 +224,7 @@ async function finishLimit(
   reason: string,
   signal: AbortSignal,
   sleep: (ms: number) => Promise<void>,
+  contextLimit?: number,
 ): Promise<LoopResult> {
   if (requests >= MODEL_REQUEST_LIMIT) {
     return { ok: false, error: 'limit', message: `Ход остановлен: ${reason}.`, usage }
@@ -230,7 +237,7 @@ async function finishLimit(
     model: input.model,
     system: input.system,
     user: input.user,
-    messages,
+    messages: contextLimit === undefined ? messages : trimContext(messages, contextLimit),
     tools,
     fetchImpl: input.fetchImpl,
     lookup: input.lookup,
