@@ -64,14 +64,14 @@ test('два одинаковых ручных id дают ошибку, авт�
     bot({ name: 'Мира', id: 'nora', idTouched: true }),
   ])
   expect(manual.map((item) => item.id)).toEqual(['nora-bot', 'nora-bot'])
-  expect(validate('bots', { ...emptyForm(), bots: manual })).toBe('Id ботов должны различаться')
+  expect(validate('team', { ...emptyForm(), bots: manual })).toBe('Id ботов должны различаться')
 
   const auto = finalizeBots([
     bot({ name: 'Ревик', idTouched: false }),
     bot({ name: 'Ревик', idTouched: false }),
   ])
   expect(auto.map((item) => item.id)).toEqual(['revik-bot', 'revik2-bot'])
-  expect(validate('bots', { ...emptyForm(), bots: auto })).toBeNull()
+  expect(validate('team', { ...emptyForm(), bots: auto })).toBeNull()
 })
 
 test('id проекта и чата без суффикса, старый конфиг с nora проходит схему', () => {

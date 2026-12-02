@@ -17,7 +17,7 @@ import { tokensMatch } from '../csrf.js'
 import { repoRoot } from '../root.js'
 import { startServer, type RunningServer } from '../server.js'
 import { parseConfigText, loadConfigAt } from './load.js'
-import { saveSetup, SETUP_STEP_LIMIT, SETUP_STEPS, describeSetup, placeNewFile } from './setup.js'
+import { appendSetupProject, saveSetup, SETUP_STEP_LIMIT, SETUP_STEPS, describeSetup, placeNewFile } from './setup.js'
 import { resolveSetupTarget } from './setup-target.js'
 import { GIT_HIDDEN_WARNING, inspectSource, judgeSource } from './source-check.js'
 
@@ -597,6 +597,41 @@ test('HTTP: /setup нельзя вложить во фрейм', async () => {
   } finally {
     await server?.close()
   }
+})
+
+test('проект дописывается в существующий файл, повторный id — 409', async () => {
+  const root = scratch()
+  mkdirSync(path.join(root, 'app'), { recursive: true })
+  const first = await withoutConfigEnv(() => saveSetup(root, undefined, { config: sampleConfig('Первый') }))
+  expect(first.status).toBe(200)
+  const extra = structuredClone(sampleConfig('Второй'))
+  const project = (extra.projects as Array<Record<string, unknown>>)[0]
+  if (!project) {
+    throw new Error('нет проекта в образце')
+  }
+  project.id = 'second'
+  project.title = 'Второй'
+  const added = await withoutConfigEnv(() => appendSetupProject(root, undefined, { project, bots: [] }))
+  expect(added.status).toBe(200)
+  const loaded = loadConfigAt(root, 'config.yaml')
+  expect(loaded.ok).toBe(true)
+  if (!loaded.ok) return
+  expect(loaded.config.projects.map((item) => item.id)).toEqual(['kit', 'second'])
+  expect(loaded.config.owner.name).toBe('Nika')
+  const again = await withoutConfigEnv(() => appendSetupProject(root, undefined, { project, bots: [] }))
+  expect(again.status).toBe(409)
+})
+
+test('конфиг без проектов загружается', async () => {
+  const root = scratch()
+  const bare = sampleConfig('Пусто')
+  bare.projects = []
+  const saved = await withoutConfigEnv(() => saveSetup(root, undefined, { config: bare }))
+  expect(saved.status).toBe(200)
+  const loaded = loadConfigAt(root, 'config.yaml')
+  expect(loaded.ok).toBe(true)
+  if (!loaded.ok) return
+  expect(loaded.config.projects).toEqual([])
 })
 
 test('описание мастера отдаёт шаги и не светит абсолютный путь', () => {

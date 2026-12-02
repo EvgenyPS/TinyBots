@@ -12,9 +12,9 @@
  */
 
 import { randomBytes } from 'node:crypto'
-import { link, mkdir, rm } from 'node:fs/promises'
+import { link, mkdir, readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
-import { configSchema, isApiBot, type LauncherConfig } from '@tinybots/schema'
+import { applyModeSchema, configSchema, idSchema, isApiBot, projectToolsSchema, type LauncherConfig } from '@tinybots/schema'
 import { stringify } from 'yaml'
 import type { ZodError } from 'zod'
 import { z } from 'zod'
@@ -28,14 +28,14 @@ import { isBlankFile, resolveSetupTarget } from './setup-target.js'
 export const SETUP_STEP_LIMIT = 10
 
 export const SETUP_STEPS = [
-  { id: 'owner', title: 'Владелец' },
-  { id: 'bots', title: 'Боты' },
-  { id: 'project', title: 'Проект' },
-  { id: 'chats', title: 'Чаты' },
-  { id: 'source', title: 'Источник' },
-  { id: 'access', title: 'Доступ' },
-  { id: 'delivery', title: 'Доставка' },
-  { id: 'economy', title: 'Экономия' },
+  { id: 'hello', title: 'Знакомство' },
+  { id: 'keys', title: 'Ключи' },
+  { id: 'team', title: 'Команда' },
+  { id: 'first_project', title: 'Первый проект', optional: true },
+  { id: 'project', title: 'Название и папка', group: 'first_project', optional: true },
+  { id: 'access', title: 'Доступ', group: 'first_project', optional: true, when: 'api' },
+  { id: 'chat', title: 'Чат проекта', group: 'first_project', optional: true },
+  { id: 'review', title: 'Сводка' },
 ] as const
 
 const envelopeSchema = z.strictObject({
@@ -206,4 +206,91 @@ export async function placeNewFile(
   } finally {
     await rm(tmp, { force: true }).catch(() => undefined)
   }
+}
+
+const botPatchSchema = z.strictObject({
+  id: idSchema,
+  project_tools: projectToolsSchema.optional(),
+  apply_mode: applyModeSchema.optional(),
+  executor_for_merge: z.boolean().optional(),
+})
+
+const appendSchema = z.strictObject({
+  project: z.unknown(),
+  bots: z.array(botPatchSchema).optional(),
+})
+
+/**
+ * Дописывает один проект в уже лежащий config.yaml.
+ * Владельца, экономию, доставку и ключи не трогает. Совпадение id — 409.
+ */
+export async function appendSetupProject(root: string, explicit: string | undefined, payload: unknown): Promise<SetupReply> {
+  const envelope = appendSchema.safeParse(payload)
+  if (!envelope.success) {
+    return { status: 422, body: { ok: false, error: 'invalid_config', reason: issueReason(envelope.error) } }
+  }
+  const target = resolveSetupTarget(root, explicit)
+  if (!target.ok) {
+    return { status: 422, body: { ok: false, error: 'invalid_config', reason: target.reason } }
+  }
+  if (!target.writable || !staysInRoot(root, target.absolute)) {
+    return { status: 403, body: { ok: false, error: 'demo_protected' } }
+  }
+  const loaded = parseConfigText(await readFile(target.absolute, 'utf8').catch(() => ''), target.target)
+  if (!loaded.ok) {
+    return { status: 422, body: { ok: false, error: 'invalid_config', reason: loaded.reason } }
+  }
+  const patches = new Map((envelope.data.bots ?? []).map((item) => [item.id, item]))
+  for (const patch of patches.values()) {
+    const bot = loaded.config.bots.find((item) => item.id === patch.id)
+    if (!bot) {
+      return { status: 422, body: { ok: false, error: 'invalid_config', reason: 'бот не найден' } }
+    }
+    if (!isApiBot(bot) && (patch.project_tools !== undefined || patch.apply_mode !== undefined)) {
+      return { status: 422, body: { ok: false, error: 'invalid_config', reason: 'у бота Grok нет project_tools' } }
+    }
+  }
+  const freshId = (envelope.data.project as { id?: unknown }).id
+  if (typeof freshId === 'string' && loaded.config.projects.some((item) => item.id === freshId)) {
+    return { status: 409, body: { ok: false, error: 'project_exists' } }
+  }
+  const next: LauncherConfig = {
+    ...loaded.config,
+    bots: loaded.config.bots.map((bot) => {
+      const patch = patches.get(bot.id)
+      if (!patch || !isApiBot(bot)) {
+        if (patch?.executor_for_merge === true && !isApiBot(bot)) {
+          return { ...bot, executor_for_merge: true }
+        }
+        return bot
+      }
+      return {
+        ...bot,
+        ...(patch.project_tools ? { project_tools: patch.project_tools } : {}),
+        ...(patch.apply_mode ? { apply_mode: patch.apply_mode } : {}),
+        ...(patch.executor_for_merge ? { executor_for_merge: true } : {}),
+      }
+    }),
+    projects: [...loaded.config.projects, envelope.data.project as LauncherConfig['projects'][number]],
+  }
+  const parsed = configSchema.safeParse(next)
+  if (!parsed.success) {
+    return { status: 422, body: { ok: false, error: 'invalid_config', reason: issueReason(parsed.error) } }
+  }
+  const toolsRoot = toolsRootReason(root, path.dirname(target.absolute), parsed.data)
+  if (toolsRoot) {
+    return { status: 422, body: { ok: false, error: 'invalid_config', reason: toolsRoot } }
+  }
+  const yamlText = stringify(parsed.data, { lineWidth: 100 })
+  const text = yamlText.endsWith('\n') ? yamlText : `${yamlText}\n`
+  const roundtrip = parseConfigText(text, target.target)
+  if (!roundtrip.ok) {
+    return { status: 422, body: { ok: false, error: 'invalid_config', reason: roundtrip.reason } }
+  }
+  try {
+    await writeAtomic(target.absolute, text)
+  } catch {
+    return { status: 422, body: { ok: false, error: 'invalid_config', reason: 'не удалось записать файл' } }
+  }
+  return { status: 200, body: { ok: true, file: target.target } }
 }

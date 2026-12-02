@@ -180,8 +180,8 @@ function NoteBlock(props: { note: Note | undefined; testId: string }) {
 function EmptyState(props: { kind: 'projects' | 'bots' | 'notes' }) {
   const copy = {
     projects: {
-      title: 'Нет проектов',
-      text: 'В конфиге нет ни одного проекта. Пульт появится, когда проект будет добавлен.',
+      title: 'Проекта пока нет',
+      text: 'Команда готова — добавьте первый проект: папку, доступ и чат.',
     },
     bots: {
       title: 'Нет ботов',
@@ -196,7 +196,7 @@ function EmptyState(props: { kind: 'projects' | 'bots' | 'notes' }) {
     <section className="empty" data-testid="empty-state" data-kind={props.kind}>
       <h2>{copy.title}</h2>
       <p>{copy.text}</p>
-      <a className="btn primary" href="/setup" data-testid="setup-link">Настроить</a>
+      <a className="btn primary" href={props.kind === 'projects' ? '/setup?step=project' : '/setup'} data-testid="setup-link">{props.kind === 'projects' ? 'Добавить проект' : 'Настроить'}</a>
     </section>
   )
 }
@@ -363,7 +363,7 @@ export function Dashboard() {
   const [revertOpen, setRevertOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [settingsOn, setSettingsOn] = useState(false)
-  const [secretsOn, setSecretsOn] = useState(false)
+  const [secretsOn, setSecretsOn] = useState(() => new URLSearchParams(window.location.search).get('secrets') === '1')
 
   useEffect(() => {
     const saved = window.localStorage.getItem('tinybots-theme')
@@ -633,7 +633,7 @@ export function Dashboard() {
             {item.letter}
           </button>
         ))}
-        <a className="pr-add" href="/setup" aria-label="Добавить проект">+</a>
+        <a className="pr-add" href="/setup?step=project" aria-label="Добавить проект">+</a>
         <span className="sp" />
         <div className="me" title={data.owner.name}>{data.owner.initials}</div>
       </nav>

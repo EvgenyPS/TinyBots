@@ -24,6 +24,8 @@ export const API_KEY_ENV_PATTERN = /^[A-Z][A-Z0-9_]*_API_KEY$/
 export const LLM_PRESET_BASE_URL = {
   deepseek: 'https://api.deepseek.com',
   qwen: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+  /** Минимальный пресет Grok (xAI). Список моделей пустой до живого /models. */
+  xai: 'https://api.x.ai/v1',
 } as const
 
 /**
@@ -60,7 +62,7 @@ export const grokBotSchema = z.strictObject({
 })
 
 function officialBaseUrl(provider: string): string | undefined {
-  if (provider === 'deepseek' || provider === 'qwen') {
+  if (provider === 'deepseek' || provider === 'qwen' || provider === 'xai') {
     return LLM_PRESET_BASE_URL[provider]
   }
   return undefined

@@ -6,6 +6,7 @@
  * Allowlist и привязку к ботам меняет только этот POST. Бот сюда не ходит.
  */
 
+import path from 'node:path'
 import { loadConfigAt, resolveDataDir, selectConfigRequest } from '../config/load.js'
 import type { LaunchOptions } from '../launcher/view.js'
 import { osSecretIsSet, writeOsSecret } from '../llm/os-secret.js'
@@ -53,9 +54,10 @@ export async function getSecrets(root: string, options: LaunchOptions | undefine
 
 export async function postSecret(root: string, options: LaunchOptions | undefined, payload: unknown, now = new Date()): Promise<SecretReply> {
   const box = opened(root, options)
-  if (!box) {
-    return { status: 422, body: { ok: false, error: 'config' } }
-  }
+  // Мастер пишет ключ до config.yaml. Тогда метаданные ложатся в data/ рядом с корнем,
+  // туда же потом смотрит data_dir нового конфига. Значение по-прежнему только в хранилище ОС.
+  const dataDir = box?.dataDir ?? path.join(root, 'data')
+  const knownBots = box?.bots
   if (shortSecret(payload)) {
     return { status: 422, body: { ok: false, error: 'short' } }
   }
@@ -67,7 +69,7 @@ export async function postSecret(root: string, options: LaunchOptions | undefine
   if (!input || metaHoldsValue(input)) {
     return { status: 422, body: { ok: false, error: 'invalid' } }
   }
-  if (input.bots.some((id) => !box.bots.includes(id))) {
+  if (knownBots && input.bots.some((id) => !knownBots.includes(id))) {
     return { status: 422, body: { ok: false, error: 'invalid' } }
   }
   if (new Set(input.allow.map((item) => item.host)).size !== input.allow.length) {
@@ -82,7 +84,7 @@ export async function postSecret(root: string, options: LaunchOptions | undefine
       return { status: 503, body: { ok: false, error: 'store' } }
     }
   }
-  const file = await writeSecretFile(box.dataDir, input, now)
+  const file = await writeSecretFile(dataDir, input, now)
   if (!file) {
     return { status: 422, body: { ok: false, error: 'invalid' } }
   }

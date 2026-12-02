@@ -21,12 +21,38 @@ export const CUSTOM_MODEL = '__custom__'
 export const PROVIDER_MODELS: Record<string, readonly string[]> = {
   deepseek: ['deepseek-chat', 'deepseek-reasoner'],
   qwen: ['qwen4-max', 'qwen3.7-plus', 'qwen3.8-flash'],
+  /** Живой /models — в 0.3.5. Пока список пустой, в мастере сразу «своя». */
+  xai: [],
 }
 
 /** Имя переменной, под которым лаунчер хранит ключ. Само значение сюда не пишется. */
 export const PROVIDER_KEY_ENV: Record<string, string> = {
   deepseek: 'DEEPSEEK_API_KEY',
   qwen: 'QWEN_API_KEY',
+  xai: 'XAI_API_KEY',
+}
+
+/** Как провайдер называется в мастере. «Grok (xAI)» — не «Grok Bot». */
+export const PROVIDER_LABEL: Record<string, string> = {
+  deepseek: 'DeepSeek',
+  qwen: 'Qwen',
+  xai: 'Grok (xAI)',
+  other: 'Другой',
+}
+
+const KEY_ENV = /^[A-Z][A-Z0-9_]*_API_KEY$/
+
+/**
+ * Один ключ на провайдера. Все боты этого провайдера пишут одно и то же api_key_env.
+ * У «Другого» имя общее, его задают на шаге «Ключи».
+ */
+export function sharedKeyEnv(provider: string, otherName = 'OTHER_API_KEY'): string {
+  const preset = PROVIDER_KEY_ENV[provider]
+  if (preset) {
+    return preset
+  }
+  const custom = otherName.trim()
+  return KEY_ENV.test(custom) ? custom : 'OTHER_API_KEY'
 }
 
 export type ProviderFields = {
@@ -46,7 +72,7 @@ export function listedModels(provider: string): readonly string[] {
 
 /** Официальный адрес из схемы. Своего второго списка адресов нет. */
 export function presetBaseUrl(provider: string): string {
-  if (provider === 'deepseek' || provider === 'qwen') {
+  if (provider === 'deepseek' || provider === 'qwen' || provider === 'xai') {
     return LLM_PRESET_BASE_URL[provider]
   }
   return ''

@@ -37,7 +37,9 @@ function fresh(provider: string): ProviderFields {
 test('адреса берутся из пресета схемы, своего списка нет', () => {
   expect(presetBaseUrl('deepseek')).toBe(LLM_PRESET_BASE_URL.deepseek)
   expect(presetBaseUrl('qwen')).toBe(LLM_PRESET_BASE_URL.qwen)
+  expect(presetBaseUrl('xai')).toBe(LLM_PRESET_BASE_URL.xai)
   expect(presetBaseUrl('other')).toBe('')
+  expect(listedModels('xai')).toEqual([])
 })
 
 test('смена провайдера заполняет модель, имя ключа и base_url', () => {

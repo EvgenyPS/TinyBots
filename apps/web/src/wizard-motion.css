@@ -1,0 +1,115 @@
+/**
+ * FILE: apps/web/src/wizard-motion.css
+ * НАЗНАЧЕНИЕ: движение мастера v2. Только внутри .tb-wizard.
+ * Пульт (App.css) и check:motion этот файл не читают.
+ * Переходы — transform и opacity. Циклы — tb-loop-* и только под [data-run].
+ */
+
+.tb-wizard {
+  --dur-fast: 150ms;
+  --dur: 200ms;
+  --dur-slow: 300ms;
+  --dur-loop: 800ms;
+  --dur-loop-beam: 1000ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --shift-sm: 4px;
+  --shift-md: 8px;
+  --wz-step-shift: 24px;
+  --wz-stagger: 40ms;
+  --wz-fly-stagger: 90ms;
+  --tb-accent: #6b4cff;
+  --beam-color: var(--bot-color, var(--tb-accent));
+}
+
+.tb-wizard.dark { --tb-accent: #9b85ff; }
+
+.tb-wizard .tb-spin {
+  border-radius: 99px;
+  border: 2px solid transparent;
+  border-top-color: var(--beam-color);
+}
+
+.tb-wizard [data-run] > .tb-spin { animation: tb-loop-spin var(--dur-loop) linear infinite; }
+
+@keyframes tb-loop-spin { to { transform: rotate(360deg); } }
+
+.tb-wizard .tb-beam {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: var(--beam-radius, 12px);
+  padding: 1.5px;
+}
+
+.tb-wizard .tb-beam > * {
+  position: relative;
+  z-index: 1;
+  border-radius: calc(var(--beam-radius, 12px) - 1.5px);
+}
+
+.tb-wizard .tb-beam::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 150%;
+  aspect-ratio: 1;
+  background: conic-gradient(from 0deg, transparent 0 62%, var(--beam-color) 88%, transparent 100%);
+  transform: translate(-50%, -50%);
+  opacity: 0;
+}
+
+.tb-wizard .tb-beam[data-run] {
+  background: color-mix(in oklab, var(--beam-color) 22%, transparent);
+}
+
+.tb-wizard .tb-beam[data-run]::before {
+  opacity: 1;
+  animation: tb-loop-beam var(--dur-loop-beam) linear infinite;
+}
+
+@keyframes tb-loop-beam {
+  from { transform: translate(-50%, -50%) rotate(0deg); }
+  to { transform: translate(-50%, -50%) rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tb-wizard .wz-bot-card {
+    transition: opacity var(--dur-slow) var(--ease-out), transform var(--dur-slow) var(--ease-out);
+    transition-delay: calc(min(var(--i, 0), 6) * var(--wz-stagger));
+  }
+  .tb-wizard .wz-bot-card:hover,
+  .tb-wizard .wz-bot-card:focus-within { transition-delay: 0s; }
+  .tb-wizard .wz-bot-card:hover { transform: translateY(-2px); }
+  .tb-wizard .wz-status-icon {
+    transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-spring);
+  }
+  .tb-wizard .wz-status-text {
+    transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+  }
+  .tb-wizard .wz-sheet,
+  .tb-wizard .wz-sheet-overlay {
+    transition: opacity var(--dur-slow) var(--ease-out), transform var(--dur-slow) var(--ease-out);
+  }
+  .tb-wizard .wz-fin-text {
+    transition: opacity var(--dur-slow) var(--ease-out), transform var(--dur-slow) var(--ease-out);
+  }
+}
+
+.tb-wizard .wz-fin[data-run] .wz-fin-bob {
+  animation: tb-loop-bob var(--dur-loop) var(--ease-in-out) infinite alternate;
+}
+
+@keyframes tb-loop-bob {
+  from { transform: translateY(0); }
+  to { transform: translateY(-6px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tb-wizard .tb-beam[data-run]::before { animation: none; background: var(--beam-color); }
+  .tb-wizard .wz-fin[data-run] .wz-fin-bob { animation: none; }
+  .tb-wizard .wz-bot-card:hover { transform: none; }
+}
