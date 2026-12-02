@@ -110,6 +110,14 @@ export function KeysStep({
       } else if (input) {
         input.value = ''
       }
+      // Проверка принимает только три встроенных имени. «Другой» уже записан через POST /api/secrets.
+      if (name !== 'DEEPSEEK_API_KEY' && name !== 'QWEN_API_KEY' && name !== 'XAI_API_KEY') {
+        setStatus(id, value.trim().length > 0 ? 'saved' : status[id])
+        if (value.trim().length === 0) {
+          setNote((prev) => ({ ...prev, [id]: 'Проверка принимает только DEEPSEEK_API_KEY, QWEN_API_KEY и XAI_API_KEY.' }))
+        }
+        return
+      }
       const checked = await fetch('/api/secrets/check', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },

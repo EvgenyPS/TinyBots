@@ -41,7 +41,16 @@ test('лишнее поле и чужое имя не эхоят значени�
   expect(bad.status).toBe(422)
   expect(JSON.stringify(bad)).not.toContain('sk-should-not-echo')
   const odd = await checkSecret({ name: 'not a key' })
-  expect(odd).toEqual({ status: 200, body: { ok: false, code: 'missing' } })
+  expect(odd).toEqual({ status: 400, body: { ok: false, code: 'unsupported' } })
+  expect(JSON.stringify(odd)).not.toContain('not a key')
+})
+
+test('посторонняя переменная *_API_KEY — 400', async () => {
+  const planted = 'sk-foreign-should-stay-out'
+  const reply = await checkSecret({ name: 'FOO_API_KEY' }, { FOO_API_KEY: planted })
+  expect(reply).toEqual({ status: 400, body: { ok: false, code: 'unsupported' } })
+  expect(JSON.stringify(reply)).not.toContain('FOO_API_KEY')
+  expect(JSON.stringify(reply)).not.toContain(planted)
 })
 
 test('POST /api/secrets/check без CSRF — 403', async () => {
