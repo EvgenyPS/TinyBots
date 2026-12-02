@@ -6,7 +6,8 @@
  * Octokit не берём: хватает fetch, мок подменяется в тесте, в бандл фронта клиент не попадает.
  */
 
-import { logSafe, rememberSecret } from '../redact.js'
+import { logSafe, rememberSecret, redact } from '../redact.js'
+import { CI_POLL_ATTEMPTS, CI_POLL_INTERVAL_MS, CI_POLL_TIMEOUT_MS } from '../tools/limits.js'
 
 // repo:status — это запись статусов коммита, не чтение. Пустой заголовок и read:* остаются чтением.
 const READ_SCOPE = /^read:[a-z0-9_]+$/
@@ -272,6 +273,186 @@ function seal(summary: GitSummary, token: string): GitSummary {
     return emptyGit(UNKNOWN_WARNING, summary.repo)
   }
   return summary
+}
+
+export type CommitCi = { status: 'passed' | 'failed' | 'unknown'; detail: string }
+
+const FAIL_CONCLUSION = new Set(['failure', 'cancelled', 'timed_out', 'action_required', 'stale', 'startup_failure'])
+const PASS_CONCLUSION = new Set(['success', 'neutral', 'skipped'])
+
+function checkName(value: string): string | null {
+  const name = value.trim().slice(0, 60)
+  if (!/^[\w .:/+-]{1,60}$/.test(name)) {
+    return null
+  }
+  return name
+}
+
+type CiPhase = 'pass' | 'fail' | 'pending'
+
+function phaseOfRun(status: string, conclusion: string): CiPhase {
+  if (status !== 'completed') {
+    return 'pending'
+  }
+  if (PASS_CONCLUSION.has(conclusion)) {
+    return 'pass'
+  }
+  if (conclusion.length === 0 || FAIL_CONCLUSION.has(conclusion)) {
+    return conclusion.length === 0 ? 'pending' : 'fail'
+  }
+  return 'fail'
+}
+
+function runsFromBody(body: unknown): Array<{ name: string; phase: CiPhase }> {
+  const row = asRecord(body)
+  const runs = row && Array.isArray(row.check_runs) ? row.check_runs : []
+  const out: Array<{ name: string; phase: CiPhase }> = []
+  for (const item of runs) {
+    const run = asRecord(item)
+    const name = checkName(textField(run?.name, 80))
+    if (!name) {
+      continue
+    }
+    out.push({
+      name,
+      phase: phaseOfRun(textField(run?.status, 40), textField(run?.conclusion, 40)),
+    })
+    if (out.length >= 20) {
+      break
+    }
+  }
+  if (out.length > 0) {
+    return out
+  }
+  const statuses = row && Array.isArray(row.statuses) ? row.statuses : []
+  for (const item of statuses) {
+    const status = asRecord(item)
+    const name = checkName(textField(status?.context, 80))
+    if (!name) {
+      continue
+    }
+    const state = textField(status?.state, 40)
+    const phase: CiPhase = state === 'success' ? 'pass' : state === 'pending' ? 'pending' : 'fail'
+    out.push({ name, phase })
+    if (out.length >= 20) {
+      break
+    }
+  }
+  return out
+}
+
+function verdictOf(runs: Array<{ name: string; phase: CiPhase }>): 'passed' | 'failed' | 'pending' | 'empty' {
+  if (runs.length === 0) {
+    return 'empty'
+  }
+  const failed = runs.filter((item) => item.phase === 'fail')
+  if (failed.length > 0) {
+    return 'failed'
+  }
+  if (runs.some((item) => item.phase === 'pending')) {
+    return 'pending'
+  }
+  return 'passed'
+}
+
+function detailOf(status: CommitCi['status'], runs: Array<{ name: string; phase: CiPhase }>, token: string): string {
+  let detail = 'CI нет данных'
+  if (status === 'passed') {
+    detail = 'проверки прошли'
+  } else if (status === 'failed') {
+    const names = runs.filter((item) => item.phase === 'fail').map((item) => item.name).slice(0, 4)
+    detail = names.length > 0 ? `упала: ${names.join(', ')}` : 'упала: проверка'
+  } else if (status === 'unknown') {
+    detail = 'CI нет данных'
+  }
+  if (token.length >= 8 && detail.includes(token)) {
+    return 'CI нет данных'
+  }
+  return redact(detail).slice(0, 200)
+}
+
+/**
+ * Статусы и check-runs одного коммита. Только GET. Ветку не двигаем.
+ * Нет токена, права не чтение, сеть, 401 или pending до таймаута — не зелёный.
+ */
+export async function readCommitCi(input: {
+  token: string
+  repo: string
+  sha: string
+  apiBase: string
+  fetchImpl?: FetchLike
+  sleep?: (ms: number) => Promise<void>
+  now?: () => number
+}): Promise<CommitCi> {
+  const token = input.token.trim()
+  rememberSecret(token)
+  const unknown = (detail: string): CommitCi => ({ status: 'unknown', detail })
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(input.repo) || !/^[0-9a-f]{7,64}$/i.test(input.sha)) {
+    return unknown('CI нет данных')
+  }
+  if (token.length === 0) {
+    return unknown('CI нет данных')
+  }
+  const fetchImpl = input.fetchImpl ?? fetch
+  const sleep = input.sleep ?? ((ms: number) => new Promise((resolve) => {
+    setTimeout(resolve, ms)
+  }))
+  const now = input.now ?? Date.now
+  const base = input.apiBase.replace(/\/+$/, '')
+  const root = `${base}/repos/${input.repo}`
+  try {
+    const probe = await githubGet(fetchImpl, `${base}/user`, token)
+    if (probe.status === 401) {
+      logSafe('git: ci 401')
+      return unknown('CI нет данных')
+    }
+    if (probe.status < 200 || probe.status >= 300) {
+      logSafe(`git: ci статус ${probe.status}`)
+      return unknown('CI нет данных')
+    }
+    const rights = judgeScopes(probe.header, probe.body)
+    if (rights !== 'read') {
+      logSafe('git: ci права не чтение, проверки не читаем')
+      return unknown('не проверялся')
+    }
+    const started = now()
+    for (let attempt = 1; attempt <= CI_POLL_ATTEMPTS; attempt += 1) {
+      if (now() - started >= CI_POLL_TIMEOUT_MS) {
+        break
+      }
+      const [checks, status] = await Promise.all([
+        githubGet(fetchImpl, `${root}/commits/${input.sha}/check-runs`, token),
+        githubGet(fetchImpl, `${root}/commits/${input.sha}/status`, token),
+      ])
+      if (checks.status === 401 || status.status === 401) {
+        logSafe('git: ci 401')
+        return unknown('CI нет данных')
+      }
+      if ((checks.status < 200 || checks.status >= 300) && (status.status < 200 || status.status >= 300)) {
+        logSafe('git: ci не прочитался')
+        return unknown('CI нет данных')
+      }
+      const runs = checks.status >= 200 && checks.status < 300 && runsFromBody(checks.body).length > 0
+        ? runsFromBody(checks.body)
+        : runsFromBody(status.body)
+      const verdict = verdictOf(runs)
+      if (verdict === 'failed') {
+        return { status: 'failed', detail: detailOf('failed', runs, token) }
+      }
+      if (verdict === 'passed') {
+        return { status: 'passed', detail: detailOf('passed', runs, token) }
+      }
+      if (attempt === CI_POLL_ATTEMPTS || now() + CI_POLL_INTERVAL_MS - started > CI_POLL_TIMEOUT_MS) {
+        break
+      }
+      await sleep(CI_POLL_INTERVAL_MS)
+    }
+    logSafe('git: ci ещё не готов')
+    return unknown('не проверялся')
+  } catch {
+    logSafe('git: ci сеть')
+    return unknown('CI нет данных')
+  }
 }
 
 export async function loadGitSummary(input: {

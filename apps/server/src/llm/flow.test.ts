@@ -6,15 +6,15 @@
  */
 
 import http from 'node:http'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { stringify } from 'yaml'
+import { parse, stringify } from 'yaml'
 import { afterEach, expect, test } from 'vitest'
 import { BIND_HOST } from '../bind.js'
 import { repoRoot } from '../root.js'
 import { startServer, type RunningServer } from '../server.js'
 import { deliverBrief, deliverChat } from './turn.js'
-import { noteBytes, readTask, readWakeCount } from './store.js'
+import { claimTaskLease, noteBytes, readTask, readWakeCount } from './store.js'
 
 const KEY = 'demo-deepseek-key'
 const FILE_CANARY = 'CANARY_FILE_BODY'
@@ -161,13 +161,15 @@ test('записка со status done и script не закрывает зада
       }) as typeof fetch,
     },
   })
-  expect(first.ok).toBe(true)
-  if (first.ok) {
-    expect(first.reply.includes('<script>')).toBe(true)
-    expect(first.reply.includes('javascript:')).toBe(true)
-    expect(first.note).toBe('rejected')
-    expect(first.reply.includes(KEY)).toBe(false)
+  expect(first.ok).toBe(false)
+  if (!first.ok) {
+    expect(first.error).toBe('note')
+    expect(first.message.includes('<script>')).toBe(false)
+    expect(first.message.includes('javascript:')).toBe(false)
+    expect(first.message.includes(KEY)).toBe(false)
+    expect(first.message.includes('Записка не записана')).toBe(true)
   }
+  expect(existsSync(path.join(made.dir, 'chats', 'nora', 'demo-keys', 'build.json'))).toBe(false)
   expect(noteBytes(made.dir, 'nora')).toBe(prior)
   expect(readTask(made.dir, 'task-01')?.status).toBe('working')
   expect(readTask(made.dir, 'task-01')?.assignee).toBe('nora')
@@ -372,10 +374,10 @@ test('ключ в реплике и в ответе мока прячется в
     taskId: 'task-01',
     deps: { lookup: localLookup, env: process.env, fetchImpl },
   })
-  expect(brief.ok).toBe(true)
-  if (brief.ok) {
-    expect(brief.reply.includes(KEY)).toBe(false)
-    expect(brief.reply.includes('[secret]')).toBe(true)
+  expect(brief.ok).toBe(false)
+  if (!brief.ok) {
+    expect(brief.message.includes(KEY)).toBe(false)
+    expect(brief.error).toBe('note')
   }
   const afterBrief = readFileSync(path.join(made.dir, 'chats', 'nora', 'demo-keys', 'build.json'), 'utf8')
   expect(afterBrief.includes(KEY)).toBe(false)
@@ -388,7 +390,16 @@ test('H14: same-site и cross-site не вызывают модель', async ()
     if (req.method === 'POST') {
       hits += 1
     }
-    res.end(JSON.stringify({ choices: [{ message: { content: 'ок' } }] }))
+    res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
+      schema_version: 1,
+      updated_at: '2026-11-19T10:05:00.000Z',
+      task_id: 'task-01',
+      state: 'working',
+      links: [],
+      verified: 'да',
+      not_done: '',
+      question_to_owner: '',
+    }) } }] }))
   })
   await new Promise<void>((resolve) => {
     mock.listen(0, '127.0.0.1', () => resolve())
@@ -524,5 +535,115 @@ test('POST /api/chat на паузе не вызывает модель', async 
     await new Promise<void>((resolve) => {
       mock.close(() => resolve())
     })
+  }
+})
+
+const GOOD_NOTE = JSON.stringify({
+  schema_version: 1,
+  updated_at: '2026-12-02T12:00:00.000Z',
+  task_id: 'task-01',
+  state: 'working',
+  links: [],
+  verified: 'да',
+  not_done: '',
+  question_to_owner: '',
+})
+
+function leaseOf(dir: string): { holder?: string; until?: string; status?: string } {
+  const task = parse(readFileSync(path.join(dir, 'tasks', 'task-01.yaml'), 'utf8')) as {
+    status?: string
+    lease?: { holder?: string; until?: string }
+  }
+  return { holder: task.lease?.holder, until: task.lease?.until, status: task.status }
+}
+
+function putLease(dir: string, holder: string, until: string): void {
+  const task = parse(readFileSync(path.join(dir, 'tasks', 'task-01.yaml'), 'utf8')) as Record<string, unknown>
+  task.lease = { holder, until }
+  writeFileSync(path.join(dir, 'tasks', 'task-01.yaml'), stringify(task), 'utf8')
+}
+
+test('чужая бронь не зовёт модель и не растит счётчик', async () => {
+  process.env.DEEPSEEK_API_KEY = KEY
+  const made = project('http://127.0.0.1:9/v1')
+  putLease(made.dir, 'mira', '2099-01-01T00:00:00.000Z')
+  let hits = 0
+  const spoken = await deliverBrief({
+    root: repoRoot(),
+    options: { configPath: made.configPath },
+    projectId: 'demo-keys',
+    chatId: 'build',
+    taskId: 'task-01',
+    deps: {
+      lookup: localLookup,
+      env: process.env,
+      fetchImpl: (async () => {
+        hits += 1
+        return new Response(JSON.stringify({ choices: [{ message: { content: GOOD_NOTE } }] }), { status: 200 })
+      }) as typeof fetch,
+    },
+  })
+  expect(spoken.ok).toBe(false)
+  if (!spoken.ok) {
+    expect(spoken.error).toBe('lease')
+    expect(spoken.message).toContain('mira')
+    expect(spoken.message).toContain('Модель не вызывалась')
+  }
+  expect(hits).toBe(0)
+  expect(readWakeCount(made.dir, 'task-01')).toBe(0)
+  expect(leaseOf(made.dir).holder).toBe('mira')
+  expect(readTask(made.dir, 'task-01')?.status).toBe('working')
+})
+
+test('после TTL задача снова берётся, статус сам в done не уходит', async () => {
+  process.env.DEEPSEEK_API_KEY = KEY
+  const made = project('http://127.0.0.1:9/v1')
+  putLease(made.dir, 'mira', '2000-01-01T00:00:00.000Z')
+  let hits = 0
+  const now = new Date('2026-12-02T12:00:00.000Z')
+  const spoken = await deliverBrief({
+    root: repoRoot(),
+    options: { configPath: made.configPath, now: () => now },
+    projectId: 'demo-keys',
+    chatId: 'build',
+    taskId: 'task-01',
+    deps: {
+      lookup: localLookup,
+      env: process.env,
+      now: () => now,
+      fetchImpl: (async () => {
+        hits += 1
+        return new Response(JSON.stringify({ choices: [{ message: { content: GOOD_NOTE } }] }), { status: 200 })
+      }) as typeof fetch,
+    },
+  })
+  expect(spoken.ok).toBe(true)
+  expect(hits).toBe(1)
+  const lease = leaseOf(made.dir)
+  expect(lease.holder).toBe('nora')
+  expect(lease.until).toBe('2026-12-02T12:15:00.000Z')
+  expect(lease.status).toBe('working')
+})
+
+test('параллельные бронь: один держатель, второй отказ', async () => {
+  const made = project('http://127.0.0.1:9/v1')
+  const now = new Date('2026-12-02T12:00:00.000Z')
+  const [first, second] = await Promise.all([
+    claimTaskLease(made.dir, 'task-01', 'nora', now),
+    claimTaskLease(made.dir, 'task-01', 'mira', now),
+  ])
+  const ok = [first, second].filter((item) => item.ok)
+  const held = [first, second].filter((item) => !item.ok)
+  expect(ok).toHaveLength(1)
+  expect(held).toHaveLength(1)
+  if (!held[0]?.ok) {
+    expect(held[0]?.error).toBe('held')
+  }
+  expect(readTask(made.dir, 'task-01')?.status).toBe('working')
+  const again = await claimTaskLease(made.dir, 'task-01', 'mira', new Date('2026-12-02T12:16:00.000Z'))
+  expect(again.ok).toBe(true)
+  if (again.ok) {
+    expect(again.task.lease?.holder).toBe('mira')
+    expect(again.task.status).toBe('working')
   }
 })

@@ -336,3 +336,62 @@ test('3xx — ошибка, цель редиректа не вызывалас�
     })
   }
 })
+
+test('400 на response_format — один повтор без схемы, ключ не в журнале', async () => {
+  const marker = `sk-${'b'.repeat(20)}`
+  const logs = capture()
+  const bodies: string[] = []
+  let calls = 0
+  const result = await completeChat({
+    baseUrl: BASE,
+    apiKey: marker,
+    model: 'deepseek-chat',
+    system: 'роль',
+    user: 'текст',
+    lookup: localLookup,
+    responseFormat: {
+      type: 'json_schema',
+      json_schema: { name: 'status_report', strict: true, schema: { type: 'object' } },
+    },
+    fetchImpl: (async (_url: string, init?: RequestInit) => {
+      calls += 1
+      bodies.push(String(init?.body ?? ''))
+      if (calls === 1) {
+        return new Response(`ошибка ${marker}`, { status: 400 })
+      }
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{"state":"working"}' } }] }), { status: 200 })
+    }) as typeof fetch,
+  })
+  logs.stop()
+  expect(calls).toBe(2)
+  expect(bodies[0]).toContain('response_format')
+  expect(bodies[1]).not.toContain('response_format')
+  expect(result.ok).toBe(true)
+  expect(logs.text().includes(marker)).toBe(false)
+  expect(JSON.stringify(result).includes(marker)).toBe(false)
+})
+
+test('401 при response_format не повторяется', async () => {
+  let calls = 0
+  const result = await completeChat({
+    baseUrl: BASE,
+    apiKey: KEY,
+    model: 'deepseek-chat',
+    system: 'роль',
+    user: 'текст',
+    lookup: localLookup,
+    responseFormat: {
+      type: 'json_schema',
+      json_schema: { name: 'status_report', strict: true, schema: { type: 'object' } },
+    },
+    fetchImpl: (async () => {
+      calls += 1
+      return new Response('no', { status: 401 })
+    }) as typeof fetch,
+  })
+  expect(calls).toBe(1)
+  expect(result.ok).toBe(false)
+  if (!result.ok) {
+    expect(result.error).toBe('unauthorized')
+  }
+})

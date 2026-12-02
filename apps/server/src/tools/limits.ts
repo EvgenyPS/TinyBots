@@ -50,3 +50,21 @@ export const GIT_MAX_BUFFER = 2 * 1024 * 1024
 export const GIT_MIN = [2, 45, 1] as const
 
 export const PATH_MAX = 300
+
+/** Сколько файлов карта символов берёт за один вызов. Дальше — отказ, не обрезка без пометки. */
+export const SYMBOL_FILES_MAX = 200
+/** Тело карты за вызов. Ниже TOOL_OUTPUT_LIMIT, чтобы один list_symbols не съедал весь ход. */
+export const SYMBOL_BYTES_MAX = 64 * 1024
+
+/**
+ * Сколько задача занята одним ботом после пробуждения.
+ * 15 минут. Просрочка снимается при следующей попытке взять задачу, демон не нужен.
+ */
+export const TASK_LEASE_TTL_MS = 15 * 60 * 1000
+
+/** Сколько раз читаем check-runs после git-apply. Вместе с паузой это около минуты, не часы. */
+export const CI_POLL_ATTEMPTS = 6
+/** Пауза между опросами GitHub. В тестах сон подменяется. */
+export const CI_POLL_INTERVAL_MS = 10_000
+/** Общий потолок ожидания CI. Пока проверки pending, зелёным не объявляем. */
+export const CI_POLL_TIMEOUT_MS = 60_000

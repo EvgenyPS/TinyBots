@@ -13,6 +13,7 @@ import type { LeadBot } from '../briefs/lead.js'
 import { loadConfigAt, resolveDataDir, selectConfigRequest, type ConfigFailure } from '../config/load.js'
 import type { LaunchOptions } from '../launcher/view.js'
 import { completeChat, type LlmResult } from './client.js'
+import { statusResponseFormat, type ResponseFormat } from './format.js'
 import { buildModelMessages } from './context.js'
 import { openTools } from '../tools/access.js'
 import { runToolLoop } from '../tools/loop.js'
@@ -24,8 +25,10 @@ import { readApiKey } from './secret.js'
 import type { Resolver } from './ssrf.js'
 import { ensureBaseUrl } from './ssrf.js'
 import {
+  activeLeaseHolder,
   addUsage,
   blockTask,
+  claimTaskLease,
   parseNote,
   chatLogPath,
   readChat,
@@ -157,6 +160,7 @@ async function speak(
     chatId?: string
     taskId?: string
   },
+  responseFormat?: ResponseFormat,
 ): Promise<Spoken | TurnFail> {
   if (bot.paused === true) {
     return fail('paused', `Бот ${bot.name} на паузе.`, 409)
@@ -227,6 +231,7 @@ async function speak(
       lookup: deps.lookup,
       sleep: deps.sleep,
       timeoutMs: deps.timeoutMs,
+      responseFormat,
     })
   }
   const loop = await runToolLoop({
@@ -244,6 +249,7 @@ async function speak(
     lookup: deps.lookup,
     sleep: deps.sleep,
     timeoutMs: deps.timeoutMs,
+    responseFormat,
   })
   if (!loop.ok) {
     if (loop.error === 'deadline' || loop.error === 'limit') {
@@ -364,6 +370,11 @@ export async function deliverBrief(input: {
     if (count === null) {
       return fail('wakes', 'Счётчик пробуждений не читается.', 422)
     }
+    const heldBy = activeLeaseHolder(task, ready.now)
+    if (heldBy && heldBy !== bot.id) {
+      const name = ready.config.bots.find((item) => item.id === heldBy)?.name ?? heldBy
+      return fail('lease', `Задачу держит ${name}. Модель не вызывалась.`, 409)
+    }
     if (count >= limit) {
       await blockTask(ready.dataDir, task.id, ready.now)
       return fail('wake_limit', 'Лимит пробуждений. Задача в блоке.', 409)
@@ -380,6 +391,15 @@ export async function deliverBrief(input: {
       rulesBaseText(input.root)
     } catch {
       return fail('rules', 'Базовые правила не прочитались.', 422)
+    }
+    const claimed = await claimTaskLease(ready.dataDir, task.id, bot.id, ready.now)
+    if (!claimed.ok) {
+      if (claimed.error === 'held') {
+        const who = claimed.holder ?? 'другой'
+        const name = ready.config.bots.find((item) => item.id === who)?.name ?? who
+        return fail('lease', `Задачу держит ${name}. Модель не вызывалась.`, 409)
+      }
+      return fail('lease', 'Бронь задачи не записалась. Модель не вызывалась.', 409)
     }
     await writeWakeCount(ready.dataDir, task.id, count + 1, ready.now)
     const briefText = redact(composed.text)
@@ -398,11 +418,21 @@ export async function deliverBrief(input: {
         chatId: chat.id,
         taskId: task.id,
       },
+      statusResponseFormat(),
     )
     if (!spoken.ok) {
       return 'status' in spoken ? spoken : upstream(spoken)
     }
     const reply = redact(spoken.text)
+    const note = parseNote(reply)
+    await addUsage(ready.dataDir, bot.api_key_env, spoken.usage, ready.now)
+    if (!note) {
+      return fail('note', 'Ответ не прошёл схему сдачи. Записка не записана, ход в чат не попал.', 422)
+    }
+    const saved = await writeNote(ready.dataDir, bot.id, note)
+    if (!saved) {
+      return fail('note', 'Ответ не прошёл схему сдачи. Записка не записана, ход в чат не попал.', 422)
+    }
     const at = ready.now.toISOString()
     const thread = threadOf(bot.id, project.id, chat.id)
     const previous = thread ? readChat(ready.dataDir, thread).messages : []
@@ -413,9 +443,6 @@ export async function deliverBrief(input: {
         { role: 'assistant', text: reply, at },
       ], ready.now)
     }
-    await addUsage(ready.dataDir, bot.api_key_env, spoken.usage, ready.now)
-    const note = parseNote(reply)
-    const saved = note ? await writeNote(ready.dataDir, bot.id, note) : false
     return {
       ok: true,
       reply,
@@ -423,8 +450,12 @@ export async function deliverBrief(input: {
       recipient: composed.recipient,
       channel: 'api',
       usage_label: usageLabel(ready.dataDir, bot.api_key_env) ?? 'нет данных',
-      note: saved ? 'saved' : 'rejected',
-      messages: thread ? readChat(ready.dataDir, thread).messages : previous,
+      note: 'saved',
+      messages: thread ? readChat(ready.dataDir, thread).messages : [
+        ...previous,
+        { role: 'user', text: briefText, at },
+        { role: 'assistant', text: reply, at },
+      ],
     }
   })
 }

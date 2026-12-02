@@ -26,6 +26,7 @@ export type ProposalView = {
   commit?: string | null
   files: Array<{ path: string; is_new: boolean }>
   diff: string
+  ci?: { status: 'passed' | 'failed' | 'unknown'; detail: string } | null
 }
 
 const EXEC_HINT = 'URL в .gitmodules и filter= в .gitattributes сработают при следующих командах git.'
@@ -501,6 +502,16 @@ export function ProposalModal(props: {
               <span className="g"><Icon d={ICON.ok} />стёрто ≤ 50% файла · здесь до {share}%</span>
               <span className="g"><Icon d={ICON.ok} />{item.files.length} из 20 файлов</span>
               {execPaths.length > 0 ? <span className="g w"><Icon d={ICON.warn} />{execPhrase(execPaths)}</span> : null}
+            </div>
+          ) : null}
+          {item.ci ? (
+            <div
+              className={item.ci.status === 'failed' ? 'fnote err' : 'fnote'}
+              data-testid="proposal-ci"
+              data-ci={item.ci.status}
+            >
+              {item.ci.status === 'passed' ? 'CI: зелёный' : item.ci.status === 'failed' ? 'CI: красный' : item.ci.detail}
+              {item.ci.status === 'failed' ? ` · ${item.ci.detail}` : item.ci.status === 'passed' ? '. Проверки прошли.' : ''}
             </div>
           ) : null}
           {applied ? (

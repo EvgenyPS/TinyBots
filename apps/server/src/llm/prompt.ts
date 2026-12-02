@@ -48,6 +48,7 @@ export function briefUserText(brief: string): string {
   return [
     brief,
     'Ответь одной запиской JSON: schema_version, updated_at, task_id, state, links, verified, not_done, question_to_owner.',
+    'state только working, blocked или done. Свободный текст вместо state не принимается.',
     'Поле status не добавляй. Записка не переводит задачу и не запускает мерж.',
   ].join('\n')
 }

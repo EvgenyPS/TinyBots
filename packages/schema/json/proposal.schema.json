@@ -186,6 +186,29 @@
         "commit"
       ],
       "additionalProperties": false
+    },
+    "ci": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "passed",
+            "failed",
+            "unknown"
+          ]
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "status",
+        "detail"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
