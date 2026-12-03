@@ -33,6 +33,14 @@ export default tseslint.config(
     },
   },
   {
+    // Классический скрипт страницы загрузки: в браузере, без модулей.
+    files: ['apps/web/public/**/*.js'],
+    languageOptions: {
+      globals: globals.browser,
+      sourceType: 'script',
+    },
+  },
+  {
     rules: {
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
     },

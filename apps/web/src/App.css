@@ -53,9 +53,9 @@ button { cursor: pointer; }
 .logo {
   width: 32px;
   height: 32px;
-  border-radius: 10px;
-  background: linear-gradient(145deg, #8a6dff, #ff6bac);
   margin-bottom: 6px;
+  display: block;
+  object-fit: contain;
 }
 .pr, .pr-add {
   width: 32px;

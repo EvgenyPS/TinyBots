@@ -1,19 +1,464 @@
 <!doctype html>
-<html lang="ru">
+<!--
+  FILE: apps/web/public/loading.html
+  НАЗНАЧЕНИЕ: интро D. 3,8 с на CSS, один прогон, затем паровозик, пока Rust не поставит data-state=ready.
+  Финальная поза знака совпадает с icon.svg. Перелёт делает loading.js.
+  Сети нет: ни шрифтов, ни картинок. Скрипт внешний, потому что CSP не пускает инлайн.
+-->
+<html lang="ru" data-next="/index.html" data-theme="dark">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <title>TinyBots</title>
   <style>
-    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #14120f; color: #f4efe6; font-family: sans-serif; }
-    main { max-width: 36rem; padding: 2rem; }
+    /* Первый :root читает check:motion. Длительности пульта и цель логотипа — здесь. */
+    :root {
+      --dur-fast: 150ms;
+      --dur: 200ms;
+      --dur-slow: 300ms;
+      --dur-loop: 1000ms;
+      --ease-out: cubic-bezier(.2, .8, .2, 1);
+      --ease-in: cubic-bezier(.4, 0, 1, 1);
+      --ease-io: cubic-bezier(.45, 0, .55, 1);
+      --ease-spring: cubic-bezier(.34, 1.56, .64, 1);
+      --lin: linear;
+      --t-long: 5s;
+      --t-hint: 10s;
+      --logo-x: 12px;
+      --logo-y: 14px;
+      --logo-size: 32px;
+      --sidebar: #1a1430;
+      --lg-tile: #6b4cff;
+      --lg-lead: #ffffff;
+      --lg-eye: #1b1640;
+      --lg-y: #fad162;
+      --lg-m: #7ee0b0;
+      --background: #f6f5fb;
+      --ink: #1a1430;
+      --muted: #5e5778;
+      color-scheme: light dark;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --background: #12101c;
+        --ink: #f4f1ff;
+        --muted: #b7b0cc;
+      }
+    }
+    html[data-theme="dark"] {
+      --background: #12101c;
+      --ink: #f4f1ff;
+      --muted: #b7b0cc;
+    }
+    html[data-theme="light"] {
+      --background: #f6f5fb;
+      --ink: #1a1430;
+      --muted: #5e5778;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      background: var(--background);
+      color: var(--ink);
+      font-family: Manrope, Inter, "IBM Plex Sans", sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .dd-page { min-height: 100%; }
+    .dd-stage {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding-bottom: 14vh;
+    }
+    .dd-glow {
+      position: fixed;
+      left: 50%;
+      top: 40%;
+      width: 440px;
+      height: 440px;
+      margin: -220px 0 0 -220px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(107, 76, 255, .38), transparent 68%);
+      pointer-events: none;
+    }
+    .dd-rub { position: relative; width: min(52vmin, 320px); }
+    .dd-shadow {
+      position: absolute;
+      left: 14%;
+      right: 14%;
+      bottom: 8%;
+      height: 11%;
+      border-radius: 50%;
+      background: rgba(26, 20, 48, .35);
+      filter: blur(14px);
+    }
+    .lgd, .lgd * { transform-box: view-box; transform-origin: 0 0; }
+    .lgd { position: relative; width: 100%; height: auto; overflow: visible; display: block; }
+    .d-tile { fill: var(--lg-tile); transform-origin: 128px 128px; }
+    .d-sign { transform-origin: 128px 128px; }
+    .d-cursor { fill: var(--lg-lead); stroke: var(--lg-lead); }
+    .lw-eyes { transform-box: fill-box; transform-origin: center; }
+    .lw-eyes rect, .bot-eyes rect { fill: var(--lg-eye); }
+    .yel-body { fill: var(--lg-y); stroke: var(--lg-tile); }
+    .mint-body { fill: var(--lg-m); stroke: var(--lg-tile); }
+    .lead-pose { transform-origin: 112.28px 107.04px; }
+    .yel-pose { transform-origin: 139.24px 172.39px; }
+    .mint-pose { transform-origin: 181.17px 212.58px; }
+    .lead-x, .f-lead, .lw-look, .yel-x, .d-cut1, .mint-x, .d-cut2 {
+      transform-box: fill-box;
+      transform-origin: center;
+    }
+    .d-ring, .d-drop { transform-box: view-box; transform-origin: 128px 176px; opacity: 0; }
+    .d-ring { fill: none; stroke: var(--lg-lead); }
+    .d-drop { fill: var(--lg-y); }
+
+    .ld-text {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 9vh;
+      text-align: center;
+      pointer-events: none;
+    }
+    .ld-text h1 { margin: 0 0 6px; font-size: 18px; font-weight: 750; letter-spacing: -.01em; }
+    .ld-sub, .ld-long, .ld-hint { margin: 0; color: var(--muted); }
+    .ld-long, .ld-hint { margin-top: 8px; opacity: 0; }
+    code { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 12px; }
+
+    .dd-shell {
+      position: fixed;
+      inset: 0;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 2;
+    }
+    .dd-rail { width: 56px; height: 100%; background: var(--sidebar); }
+    .dd-fly { position: fixed; inset: 0; z-index: 3; pointer-events: none; }
+    .dd-fc {
+      position: fixed;
+      left: 0;
+      top: 0;
+      width: 256px;
+      height: 256px;
+      transform-origin: 0 0;
+    }
+    .dd-ref { width: 256px; height: 256px; display: block; overflow: visible; }
+    .dd-paper { width: 256px; height: 256px; transform-origin: center; }
+    .dd-sh {
+      position: absolute;
+      left: 28px;
+      top: 36px;
+      width: 200px;
+      height: 200px;
+      border-radius: 46px;
+      background: rgba(26, 20, 48, .28);
+      filter: blur(16px);
+      transform: translateY(16px);
+    }
+    .dd-final {
+      position: fixed;
+      left: var(--logo-x);
+      top: var(--logo-y);
+      width: var(--logo-size);
+      height: var(--logo-size);
+      opacity: 0;
+    }
+
+    /* Интро: один прогон 3800 мс, ритм процентами, easing на кадрах. */
+    .lead-pose { animation: tb-intro-lead 3800ms linear both; }
+    .lw-eyes { animation: tb-intro-eyes 3800ms linear both; }
+    .d-cursor { animation: tb-intro-morph 3800ms linear both; }
+    .yel-pose { animation: tb-intro-yel 3800ms linear both; }
+    .mint-pose { animation: tb-intro-mint 3800ms linear both; }
+    .d-tile { animation: tb-intro-tile 3800ms linear both; }
+    .d-sign { animation: tb-intro-rubber 3800ms linear both; }
+    .d-ring { animation: tb-intro-ring 3800ms linear both; }
+    .d-drop { animation: tb-intro-drop 3800ms linear both; }
+    .ld-long { animation: tb-intro-long 200ms linear var(--t-long) both; }
+    .ld-hint { animation: tb-intro-hint 200ms linear var(--t-hint) both; }
+
+    /* Паровозик только под [data-run]. Задержка волны — в этом же shorthand. */
+    svg.lgd[data-run] .lead-x { animation: tb-loop-dp-x 1000ms linear 4300ms infinite; }
+    svg.lgd[data-run] .f-lead { animation: tb-loop-dp-y 1000ms linear 4300ms infinite; }
+    svg.lgd[data-run] .lw-look { animation: tb-loop-dp-look 1000ms linear 4300ms infinite; }
+    svg.lgd[data-run] .yel-x { animation: tb-loop-dp-x 1000ms linear 4450ms infinite; }
+    svg.lgd[data-run] .d-cut1 { animation: tb-loop-dp-y 1000ms linear 4450ms infinite; }
+    svg.lgd[data-run] .mint-x { animation: tb-loop-dp-x 1000ms linear 4600ms infinite; }
+    svg.lgd[data-run] .d-cut2 { animation: tb-loop-dp-y 1000ms linear 4600ms infinite; }
+
+    @keyframes tb-intro-lead {
+      0% { opacity: 0; transform: translate(15.72px, 20.96px) scale(0); animation-timing-function: var(--ease-spring); }
+      3.4% { opacity: 1; transform: translate(15.72px, 20.96px) scale(.35); animation-timing-function: var(--ease-spring); }
+      6.842%, 25.7% { opacity: 1; transform: translate(15.72px, 20.96px) scale(1); animation-timing-function: var(--ease-io); }
+      25.789% { transform: translate(15.72px, 20.96px) scale(2.3) rotate(-12deg); animation-timing-function: var(--ease-io); }
+      38.421% { transform: translate(15.72px, 20.96px) scale(1) rotate(34deg); animation-timing-function: cubic-bezier(.22, 1, .36, 1); }
+      42.105% { transform: translate(15.72px, 28px) scale(1.12, .8) rotate(40deg); }
+      48% { transform: translate(15.72px, 22px) scale(1) rotate(22deg); animation-timing-function: var(--ease-io); }
+      51.579% { transform: translate(26px, 34px) scale(1) rotate(16deg); animation-timing-function: cubic-bezier(.22, 1, .36, 1); }
+      57.895% { transform: translate(30px, 40px) scale(1.1, .82) rotate(22deg); }
+      66.316% { transform: translate(16px, 18px) scale(1) rotate(6deg); animation-timing-function: var(--ease-io); }
+      80%, 100% { opacity: 1; transform: none; }
+    }
+    @keyframes tb-intro-eyes {
+      0%, 6.842% { opacity: 0; transform: scaleY(.08); animation-timing-function: var(--ease-spring); }
+      10.789% { opacity: 1; transform: scaleY(1) translateX(-13px); animation-timing-function: cubic-bezier(.65, 0, .35, 1); }
+      18.421% { transform: scaleY(1) translateX(13px); animation-timing-function: cubic-bezier(.65, 0, .35, 1); }
+      28.947% { transform: scaleY(1) translateX(0); }
+      50% { transform: scaleY(1) translateX(0); animation-timing-function: var(--ease-out); }
+      53.158% { transform: scaleY(.7) translateY(2px); }
+      58% { transform: none; }
+      100% { opacity: 1; transform: none; }
+    }
+    @keyframes tb-intro-morph {
+      0%, 25.789% {
+        d: path("M 40 62 L 32 70 L 40 78 L 48 70 Z");
+        animation-timing-function: var(--ease-io);
+      }
+      38.421%, 100% { d: path("M 0 0 L 0 140 L 40 108 L 102 104 Z"); }
+    }
+    @keyframes tb-intro-yel {
+      0%, 38.421% { opacity: 0; transform: translate(-34px, -46px) scale(0); animation-timing-function: var(--ease-spring); }
+      48% { opacity: 1; transform: translate(-26px, -30px) scale(1) rotate(0deg); animation-timing-function: var(--ease-io); }
+      66.316% { opacity: 1; transform: translate(-18px, -16px) rotate(-360deg) scale(1); animation-timing-function: var(--ease-io); }
+      73.158% { transform: translate(-6px, -36px) rotate(-180deg) scale(1); }
+      80%, 100% { opacity: 1; transform: none; }
+    }
+    @keyframes tb-intro-mint {
+      0%, 51.579% { opacity: 0; transform: translate(-52px, -58px) scale(0); animation-timing-function: var(--ease-spring); }
+      60% { opacity: 1; transform: translate(-36px, -28px) scale(1) rotate(0deg); animation-timing-function: var(--ease-io); }
+      66.316% { opacity: 1; transform: translate(-24px, -12px) rotate(360deg) scale(1); animation-timing-function: var(--ease-io); }
+      73.158% { transform: translate(12px, -26px) rotate(180deg) scale(1); }
+      80%, 100% { opacity: 1; transform: none; }
+    }
+    @keyframes tb-intro-tile {
+      0%, 77.895% { transform: scale(0); rx: 128; animation-timing-function: cubic-bezier(.22, 1, .36, 1); }
+      81.368% { transform: scale(1.05); rx: 112; }
+      86.579%, 100% { transform: scale(1); rx: 58; }
+    }
+    @keyframes tb-intro-rubber {
+      0%, 85.5% { transform: none; animation-timing-function: var(--ease-out); }
+      85.789% { transform: scale(1.075, 1.035); animation-timing-function: var(--ease-io); }
+      90.526% { transform: scale(.95, .975); animation-timing-function: var(--ease-io); }
+      95.263% { transform: scale(1.025, 1.012); animation-timing-function: var(--ease-out); }
+      100% { transform: none; }
+    }
+    @keyframes tb-intro-ring {
+      0%, 38% { opacity: 0; transform: scale(.2); }
+      42% { opacity: .7; transform: scale(.6); animation-timing-function: var(--ease-out); }
+      50% { opacity: 0; transform: scale(1.7); }
+      51% { opacity: 0; transform: scale(.2); }
+      56% { opacity: .65; transform: scale(.55); animation-timing-function: var(--ease-out); }
+      64%, 100% { opacity: 0; transform: scale(1.6); }
+    }
+    @keyframes tb-intro-drop {
+      0%, 38% { opacity: 0; transform: translateY(0) scale(.4); }
+      44% { opacity: .9; transform: translateY(8px) scale(1); animation-timing-function: var(--ease-in); }
+      52% { opacity: 0; transform: translateY(28px) scale(.6); }
+      100% { opacity: 0; transform: none; }
+    }
+    @keyframes tb-intro-long { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes tb-intro-hint { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes tb-loop-dp-x {
+      0%, 100% { transform: translateX(0) rotate(0deg); }
+      25% { transform: translateX(9px) rotate(3deg); }
+      50% { transform: translateX(0) rotate(0deg); }
+      75% { transform: translateX(-9px) rotate(-3deg); }
+    }
+    @keyframes tb-loop-dp-y {
+      0%, 100% { transform: translateY(0); }
+      12.5% { transform: translateY(-5px); }
+      25% { transform: translateY(0); }
+      37.5% { transform: translateY(5px); }
+      50% { transform: translateY(0); }
+      62.5% { transform: translateY(-5px); }
+      75% { transform: translateY(0); }
+      87.5% { transform: translateY(5px); }
+    }
+    @keyframes tb-loop-dp-look {
+      0%, 100% { transform: translateX(0); }
+      25% { transform: translateX(2.5px); }
+      75% { transform: translateX(-2.5px); }
+    }
+    @keyframes tb-intro-fail {
+      0% { opacity: 1; transform: none; }
+      50% { opacity: 1; transform: translateY(6px); }
+      100% { opacity: 0; transform: translateY(6px); }
+    }
+    @keyframes tb-intro-bye {
+      to { opacity: 0; transform: scale(.92); }
+    }
+    @keyframes tb-intro-fade { to { opacity: 0; } }
+
+    html[data-state="fail"] .dd-page { animation: tb-intro-fail 300ms linear both; }
+    html:not([data-js]) .dd-stage { animation: tb-intro-bye 900ms linear 3800ms both; }
+    html:not([data-js]) body { animation: tb-intro-fade 900ms linear 3800ms both; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .dd-stage, .dd-stage *, .dd-glow, .ld-text, .ld-text * {
+        animation: none !important;
+        transition: none !important;
+      }
+      .ld-long, .ld-hint { opacity: 0; }
+      .ld-long { animation: tb-intro-long 0s linear 5s forwards !important; }
+      .ld-hint { animation: tb-intro-hint 0s linear 10s forwards !important; }
+    }
+    html[data-motion="off"] .dd-stage,
+    html[data-motion="off"] .dd-stage *,
+    html[data-motion="off"] .dd-glow {
+      animation: none !important;
+    }
+    html[data-motion="off"] .ld-long { animation: tb-intro-long 1ms linear var(--t-long) both !important; }
+    html[data-motion="off"] .ld-hint { animation: tb-intro-hint 1ms linear var(--t-hint) both !important; }
   </style>
 </head>
 <body>
-  <main>
-    <h1>Запускаем сервер</h1>
-    <p>Окно уже открыто. Подключение к 127.0.0.1:8787 занимает несколько секунд.</p>
-  </main>
+  <div class="dd-page">
+    <div class="dd-stage">
+      <div class="dd-glow"></div>
+      <div class="dd-rub">
+        <div class="dd-shadow"></div>
+        <svg class="lgd" data-run data-v="D" viewBox="0 0 256 256" role="img" aria-label="Знак TinyBots">
+          <g class="d-sign">
+            <rect class="d-tile" width="256" height="256" rx="58"/>
+            <g class="lead-x">
+              <g class="f-lead">
+                <g class="lead-pose">
+                  <g transform="translate(70.68 34.24) scale(1.04)">
+                    <path class="d-cursor" d="M0 0 L0 140 L40 108 L102 104 Z" stroke-width="30" stroke-linejoin="round"/>
+                    <g class="lw-eyes">
+                      <g class="lw-look">
+                        <rect x="13" y="58.5" width="12" height="27" rx="6"/>
+                        <rect x="35" y="58.5" width="12" height="27" rx="6"/>
+                      </g>
+                    </g>
+                  </g>
+                </g>
+              </g>
+            </g>
+            <g class="yel-x">
+              <g class="d-cut1">
+                <g class="yel-pose">
+                  <g transform="translate(70.68 34.24) scale(1.04)">
+                    <g transform="rotate(-6 65.92 132.84)">
+                      <rect class="yel-body" x="34.92" y="104.34" width="62" height="57" rx="20" stroke-width="8" paint-order="stroke"/>
+                      <g class="bot-eyes">
+                        <rect x="52" y="123.6" width="9.3" height="20.52" rx="4.65"/>
+                        <rect x="70.6" y="123.6" width="9.3" height="20.52" rx="4.65"/>
+                      </g>
+                    </g>
+                  </g>
+                </g>
+              </g>
+            </g>
+            <g class="mint-x">
+              <g class="d-cut2">
+                <g class="mint-pose">
+                  <g transform="translate(70.68 34.24) scale(1.04)">
+                    <g transform="rotate(8 106.24 171.48)">
+                      <rect class="mint-body" x="81.24" y="148.48" width="50" height="46" rx="16" stroke-width="8" paint-order="stroke"/>
+                      <g class="bot-eyes">
+                        <rect x="95" y="164.2" width="7.5" height="16.56" rx="3.75"/>
+                        <rect x="110" y="164.2" width="7.5" height="16.56" rx="3.75"/>
+                      </g>
+                    </g>
+                  </g>
+                </g>
+              </g>
+            </g>
+            <circle class="d-ring" cx="128" cy="176" r="22" stroke-width="4"/>
+            <circle class="d-drop" cx="128" cy="176" r="7"/>
+          </g>
+        </svg>
+      </div>
+    </div>
+    <div class="ld-text" role="status" aria-live="polite">
+      <h1>Запускаем TinyBots…</h1>
+      <p class="ld-sub">Поднимаем сервер на <code>127.0.0.1:8787</code> — обычно пара секунд.</p>
+      <p class="ld-long">Первый запуск бывает дольше…</p>
+      <p class="ld-hint">Антивирус иногда проверяет файл дольше обычного. Журнал запуска пишется в данные окна.</p>
+    </div>
+    <div class="dd-shell" aria-hidden="true"><div class="dd-rail"></div></div>
+    <div class="dd-fly" hidden>
+      <div class="dd-fc dd-fc-tile">
+        <div class="dd-sh"></div>
+        <div class="dd-paper">
+          <svg class="dd-ref" viewBox="0 0 256 256">
+            <path class="dd-tp" fill="#6b4cff" d="M58 0H198C230.03 0 256 25.97 256 58V198C256 230.03 230.03 256 198 256H58C25.97 256 0 230.03 0 198V58C0 25.97 25.97 0 58 0Z"/>
+          </svg>
+        </div>
+      </div>
+      <div class="dd-fc dd-fc-lead">
+        <div class="dd-sh"></div>
+        <svg class="dd-ref" viewBox="0 0 256 256">
+          <g transform="translate(70.68 34.24) scale(1.04)">
+            <path d="M0 0 L0 140 L40 108 L102 104 Z" fill="#ffffff" stroke="#ffffff" stroke-width="30" stroke-linejoin="round"/>
+            <g class="dd-eyes">
+              <rect x="13" y="58.5" width="12" height="27" rx="6" fill="#1b1640"/>
+              <rect x="35" y="58.5" width="12" height="27" rx="6" fill="#1b1640"/>
+            </g>
+          </g>
+        </svg>
+      </div>
+      <div class="dd-fc dd-fc-yel">
+        <div class="dd-sh"></div>
+        <svg class="dd-ref" viewBox="0 0 256 256">
+          <g transform="translate(70.68 34.24) scale(1.04)">
+            <g transform="rotate(-6 65.92 132.84)">
+              <g class="dd-cut">
+                <rect x="34.92" y="104.34" width="62" height="57" rx="20" fill="none" stroke="#6b4cff" stroke-width="8"/>
+              </g>
+              <rect x="34.92" y="104.34" width="62" height="57" rx="20" fill="#fad162"/>
+              <rect x="52" y="123.6" width="9.3" height="20.52" rx="4.65" fill="#1b1640"/>
+              <rect x="70.6" y="123.6" width="9.3" height="20.52" rx="4.65" fill="#1b1640"/>
+            </g>
+          </g>
+        </svg>
+      </div>
+      <div class="dd-fc dd-fc-mint">
+        <div class="dd-sh"></div>
+        <svg class="dd-ref" viewBox="0 0 256 256">
+          <g transform="translate(70.68 34.24) scale(1.04)">
+            <g transform="rotate(8 106.24 171.48)">
+              <g class="dd-cut">
+                <rect x="81.24" y="148.48" width="50" height="46" rx="16" fill="none" stroke="#6b4cff" stroke-width="8"/>
+              </g>
+              <rect x="81.24" y="148.48" width="50" height="46" rx="16" fill="#7ee0b0"/>
+              <rect x="95" y="164.2" width="7.5" height="16.56" rx="3.75" fill="#1b1640"/>
+              <rect x="110" y="164.2" width="7.5" height="16.56" rx="3.75" fill="#1b1640"/>
+            </g>
+          </g>
+        </svg>
+      </div>
+      <svg class="dd-final" viewBox="0 0 256 256" aria-hidden="true">
+        <rect width="256" height="256" rx="58" fill="#6b4cff"/>
+        <g transform="translate(3 4)">
+          <g transform="translate(128 128) scale(1.04) translate(-128 -130)">
+            <g transform="translate(70 36) scale(1.0)">
+              <path d="M0 0 L0 140 L40 108 L102 104 Z" fill="#ffffff" stroke="#ffffff" stroke-width="30" stroke-linejoin="round"/>
+              <rect x="13.0" y="58.5" width="12" height="27" rx="6.0" fill="#1b1640"/>
+              <rect x="35.0" y="58.5" width="12" height="27" rx="6.0" fill="#1b1640"/>
+              <g transform="rotate(8 106.24 171.48)">
+                <rect x="81.24" y="148.48" width="50" height="46" rx="16" fill="#7ee0b0" stroke="#6b4cff" stroke-width="8" paint-order="stroke"/>
+                <rect x="95.0" y="164.2" width="7.5" height="16.56" rx="3.75" fill="#1b1640"/>
+                <rect x="110.0" y="164.2" width="7.5" height="16.56" rx="3.75" fill="#1b1640"/>
+              </g>
+              <g transform="rotate(-6 65.92 132.84)">
+                <rect x="34.92" y="104.34" width="62" height="57" rx="20" fill="#fad162" stroke="#6b4cff" stroke-width="8" paint-order="stroke"/>
+                <rect x="52.0" y="123.6" width="9.3" height="20.52" rx="4.65" fill="#1b1640"/>
+                <rect x="70.6" y="123.6" width="9.3" height="20.52" rx="4.65" fill="#1b1640"/>
+              </g>
+            </g>
+          </g>
+        </g>
+      </svg>
+    </div>
+  </div>
+  <script src="loading.js"></script>
 </body>
 </html>
