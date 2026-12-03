@@ -18,7 +18,7 @@ export function Alert({
     <div
       className={cn(
         'flex gap-3 rounded-lg border px-4 py-3',
-        variant === 'warning' ? 'border-[var(--warn-bd)] bg-[var(--warn-bg)] text-[var(--warn-fg)]' : 'border-border bg-accent/60',
+        variant === 'warning' ? 'border-[var(--warn-bd)] bg-[var(--warn-bg)] text-[var(--warn-fg)]' : 'border-[var(--info-border)] bg-[var(--info-bg)]',
         className,
       )}
       {...props}

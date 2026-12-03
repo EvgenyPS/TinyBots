@@ -20,7 +20,7 @@ async function seekIntro(page: Page) {
   await page.evaluate(() => {
     for (const an of document.getAnimations()) {
       const name = 'animationName' in an ? String(an.animationName) : ''
-      if (name.startsWith('tb-intro')) an.currentTime = 3800
+      if (name.startsWith('tb-intro')) an.currentTime = 5000
     }
   })
 }
@@ -38,9 +38,9 @@ async function watchLeave(page: Page) {
   return mark
 }
 
-async function ready(page: Page, mode: string, click: boolean) {
-  const nav = page.waitForURL('**/index.html', { waitUntil: 'commit' })
-  await page.evaluate(({ next, onClick }) => {
+async function ready(page: Page, mode: string, click: boolean, dest: 'rail' | 'wizard' = 'rail') {
+  const nav = page.waitForURL(dest === 'wizard' ? '**/setup.html' : '**/index.html', { waitUntil: 'commit' })
+  await page.evaluate(({ next, onClick, where }) => {
     const root = document.documentElement
     const obs = new MutationObserver(() => {
       const fly = root.dataset.fly || ''
@@ -55,9 +55,10 @@ async function ready(page: Page, mode: string, click: boolean) {
     obs.observe(root, { attributes: true, attributeFilter: ['data-fly', 'data-fly-mode'] })
     const bridge = window as unknown as { tbMark?: (phase: string, fly: string, mode: string) => void }
     if (bridge.tbMark) bridge.tbMark('start', '', '')
+    root.dataset.dest = where
     root.dataset.handoff = next
     root.dataset.state = 'ready'
-  }, { next: mode, onClick: click })
+  }, { next: mode, onClick: click, where: dest })
   await nav
   return Date.now()
 }
@@ -124,21 +125,49 @@ test('клик до ready при handoff full даёт short', async ({ page }) 
   }
 })
 
-test('ready на 2 с не начинает перелёт раньше 3,8 с', async ({ page }) => {
+test('ready на 2 с не начинает перелёт раньше 5 с', async ({ page }) => {
   const server = await boot('demo/sets/primary/config.yaml')
   try {
     await openLoading(page, server.port)
     await page.waitForTimeout(2000)
     await page.evaluate(() => {
       document.documentElement.dataset.handoff = 'full'
+      document.documentElement.dataset.dest = 'rail'
       document.documentElement.dataset.state = 'ready'
     })
-    await page.waitForTimeout(800)
+    await page.waitForTimeout(2000)
     const early = await page.evaluate(() => document.documentElement.dataset.fly ?? '')
     expect(early).toBe('')
-    await page.waitForTimeout(1400)
+    await page.waitForTimeout(1600)
     const later = await page.evaluate(() => document.documentElement.dataset.fly ?? '')
     expect(later).toBe('on')
+  } finally {
+    await server.stop()
+  }
+})
+
+test('dest wizard садится в знак 28 px и открывает setup.html один раз', async ({ page }) => {
+  const server = await boot('demo/sets/primary/config.yaml')
+  try {
+    await openLoading(page, server.port)
+    await seekIntro(page)
+    const size = await page.evaluate(() => {
+      const root = document.documentElement
+      root.dataset.dest = 'wizard'
+      return getComputedStyle(root).getPropertyValue('--logo-size').trim()
+    })
+    expect(size).toBe('28px')
+    const end = await ready(page, 'short', false, 'wizard')
+    expect(page.url()).toContain('setup.html')
+    expect(page.url()).not.toContain('index.html')
+    await expect(page.getByTestId('setup-wizard')).toBeVisible()
+    await expect(page.getByTestId('brand-mark')).toBeVisible()
+    const box = await page.getByTestId('brand-mark').boundingBox()
+    expect(box?.width).toBeGreaterThan(26)
+    expect(box?.width).toBeLessThan(30)
+    expect(box?.x).toBeGreaterThan(24)
+    expect(box?.x).toBeLessThan(32)
+    expect(end).toBeGreaterThan(0)
   } finally {
     await server.stop()
   }

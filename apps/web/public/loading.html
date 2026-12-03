@@ -1,8 +1,9 @@
 <!doctype html>
 <!--
   FILE: apps/web/public/loading.html
-  НАЗНАЧЕНИЕ: интро D. 3,8 с на CSS, один прогон, затем паровозик, пока Rust не поставит data-state=ready.
+  НАЗНАЧЕНИЕ: интро D. 5 с на CSS, один прогон, затем паровозик, пока Rust не поставит data-state=ready.
   Финальная поза знака совпадает с icon.svg. Перелёт делает loading.js.
+  data-dest=wizard сажает знак в шапку мастера, иначе — в рейл пульта.
   Сети нет: ни шрифтов, ни картинок. Скрипт внешний, потому что CSP не пускает инлайн.
 -->
 <html lang="ru" data-next="/index.html" data-theme="dark">
@@ -24,8 +25,9 @@
       --ease-io: cubic-bezier(.45, 0, .55, 1);
       --ease-spring: cubic-bezier(.34, 1.56, .64, 1);
       --lin: linear;
-      --t-long: 5s;
-      --t-hint: 10s;
+      --t-long: 7s;
+      --t-hint: 12s;
+      /* Пульт: рейл 56, padding 14, знак 32. Числа только здесь, JS читает getComputedStyle. */
       --logo-x: 12px;
       --logo-y: 14px;
       --logo-size: 32px;
@@ -56,6 +58,12 @@
       --background: #f6f5fb;
       --ink: #1a1430;
       --muted: #5e5778;
+    }
+    /* Шапка мастера: 60 px, padding 28, знак 28. Вертикаль (60 − 28) / 2 = 16. */
+    html[data-dest="wizard"] {
+      --logo-x: 28px;
+      --logo-y: 16px;
+      --logo-size: 28px;
     }
 
     * { box-sizing: border-box; }
@@ -139,6 +147,27 @@
       z-index: 2;
     }
     .dd-rail { width: 56px; height: 100%; background: var(--sidebar); }
+    .dd-wiz { display: none; height: 100%; flex-direction: column; background: var(--background); color: var(--ink); }
+    html[data-dest="wizard"] .dd-rail { display: none; }
+    html[data-dest="wizard"] .dd-wiz { display: flex; }
+    .dd-wz-head {
+      height: 60px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 28px;
+      font-size: 14px;
+    }
+    .dd-wz-mark { width: 28px; height: 28px; flex: none; }
+    .dd-wz-bar { color: var(--muted); }
+    .dd-wz-sub { color: var(--muted); font-weight: 500; }
+    .dd-wz-body { display: grid; grid-template-columns: 252px minmax(0, 1fr); min-height: 0; flex: 1; margin: 0 24px 24px; border: 1px solid rgba(127, 127, 160, .35); border-radius: 16px; overflow: hidden; }
+    .dd-wz-side { background: #191528; padding: 22px 16px; }
+    html[data-theme="light"] .dd-wz-side { background: #faf9fd; }
+    .dd-wz-bone { height: 12px; border-radius: 99px; background: rgba(163, 156, 192, .35); margin: 10px 8px; }
+    .dd-wz-bone.short { width: 46%; }
+    .dd-wz-main { padding: 36px; }
+    .dd-wz-block { height: 96px; margin-top: 18px; border-radius: 16px; background: rgba(163, 156, 192, .2); }
     .dd-fly { position: fixed; inset: 0; z-index: 3; pointer-events: none; }
     .dd-fc {
       position: fixed;
@@ -170,27 +199,27 @@
       opacity: 0;
     }
 
-    /* Интро: один прогон 3800 мс, ритм процентами, easing на кадрах. */
-    .lead-pose { animation: tb-intro-lead 3800ms linear both; }
-    .lw-eyes { animation: tb-intro-eyes 3800ms linear both; }
-    .d-cursor { animation: tb-intro-morph 3800ms linear both; }
-    .yel-pose { animation: tb-intro-yel 3800ms linear both; }
-    .mint-pose { animation: tb-intro-mint 3800ms linear both; }
-    .d-tile { animation: tb-intro-tile 3800ms linear both; }
-    .d-sign { animation: tb-intro-rubber 3800ms linear both; }
-    .d-ring { animation: tb-intro-ring 3800ms linear both; }
-    .d-drop { animation: tb-intro-drop 3800ms linear both; }
+    /* Интро: один прогон 5000 мс, ритм процентами, easing на кадрах. */
+    .lead-pose { animation: tb-intro-lead 5000ms linear both; }
+    .lw-eyes { animation: tb-intro-eyes 5000ms linear both; }
+    .d-cursor { animation: tb-intro-morph 5000ms linear both; }
+    .yel-pose { animation: tb-intro-yel 5000ms linear both; }
+    .mint-pose { animation: tb-intro-mint 5000ms linear both; }
+    .d-tile { animation: tb-intro-tile 5000ms linear both; }
+    .d-sign { animation: tb-intro-rubber 5000ms linear both; }
+    .d-ring { animation: tb-intro-ring 5000ms linear both; }
+    .d-drop { animation: tb-intro-drop 5000ms linear both; }
     .ld-long { animation: tb-intro-long 200ms linear var(--t-long) both; }
     .ld-hint { animation: tb-intro-hint 200ms linear var(--t-hint) both; }
 
     /* Паровозик только под [data-run]. Задержка волны — в этом же shorthand. */
-    svg.lgd[data-run] .lead-x { animation: tb-loop-dp-x 1000ms linear 4300ms infinite; }
-    svg.lgd[data-run] .f-lead { animation: tb-loop-dp-y 1000ms linear 4300ms infinite; }
-    svg.lgd[data-run] .lw-look { animation: tb-loop-dp-look 1000ms linear 4300ms infinite; }
-    svg.lgd[data-run] .yel-x { animation: tb-loop-dp-x 1000ms linear 4450ms infinite; }
-    svg.lgd[data-run] .d-cut1 { animation: tb-loop-dp-y 1000ms linear 4450ms infinite; }
-    svg.lgd[data-run] .mint-x { animation: tb-loop-dp-x 1000ms linear 4600ms infinite; }
-    svg.lgd[data-run] .d-cut2 { animation: tb-loop-dp-y 1000ms linear 4600ms infinite; }
+    svg.lgd[data-run] .lead-x { animation: tb-loop-dp-x 1000ms linear 5500ms infinite; }
+    svg.lgd[data-run] .f-lead { animation: tb-loop-dp-y 1000ms linear 5500ms infinite; }
+    svg.lgd[data-run] .lw-look { animation: tb-loop-dp-look 1000ms linear 5500ms infinite; }
+    svg.lgd[data-run] .yel-x { animation: tb-loop-dp-x 1000ms linear 5650ms infinite; }
+    svg.lgd[data-run] .d-cut1 { animation: tb-loop-dp-y 1000ms linear 5650ms infinite; }
+    svg.lgd[data-run] .mint-x { animation: tb-loop-dp-x 1000ms linear 5800ms infinite; }
+    svg.lgd[data-run] .d-cut2 { animation: tb-loop-dp-y 1000ms linear 5800ms infinite; }
 
     @keyframes tb-intro-lead {
       0% { opacity: 0; transform: translate(15.72px, 20.96px) scale(0); animation-timing-function: var(--ease-spring); }
@@ -296,8 +325,8 @@
     @keyframes tb-intro-fade { to { opacity: 0; } }
 
     html[data-state="fail"] .dd-page { animation: tb-intro-fail 300ms linear both; }
-    html:not([data-js]) .dd-stage { animation: tb-intro-bye 900ms linear 3800ms both; }
-    html:not([data-js]) body { animation: tb-intro-fade 900ms linear 3800ms both; }
+    html:not([data-js]) .dd-stage { animation: tb-intro-bye 900ms linear 5000ms both; }
+    html:not([data-js]) body { animation: tb-intro-fade 900ms linear 5000ms both; }
 
     @media (prefers-reduced-motion: reduce) {
       .dd-stage, .dd-stage *, .dd-glow, .ld-text, .ld-text * {
@@ -305,8 +334,8 @@
         transition: none !important;
       }
       .ld-long, .ld-hint { opacity: 0; }
-      .ld-long { animation: tb-intro-long 0s linear 5s forwards !important; }
-      .ld-hint { animation: tb-intro-hint 0s linear 10s forwards !important; }
+      .ld-long { animation: tb-intro-long 0s linear 7s forwards !important; }
+      .ld-hint { animation: tb-intro-hint 0s linear 12s forwards !important; }
     }
     html[data-motion="off"] .dd-stage,
     html[data-motion="off"] .dd-stage *,
@@ -383,7 +412,30 @@
       <p class="ld-long">Первый запуск бывает дольше…</p>
       <p class="ld-hint">Антивирус иногда проверяет файл дольше обычного. Журнал запуска пишется в данные окна.</p>
     </div>
-    <div class="dd-shell" aria-hidden="true"><div class="dd-rail"></div></div>
+    <div class="dd-shell" aria-hidden="true">
+      <div class="dd-rail"></div>
+      <div class="dd-wiz">
+        <div class="dd-wz-head">
+          <span class="dd-wz-mark"></span>
+          <b>TinyBots</b>
+          <span class="dd-wz-bar">|</span>
+          <span class="dd-wz-sub">Настройка</span>
+        </div>
+        <div class="dd-wz-body">
+          <div class="dd-wz-side">
+            <div class="dd-wz-bone short"></div>
+            <div class="dd-wz-bone"></div>
+            <div class="dd-wz-bone"></div>
+            <div class="dd-wz-bone short"></div>
+          </div>
+          <div class="dd-wz-main">
+            <div class="dd-wz-bone short"></div>
+            <div class="dd-wz-bone"></div>
+            <div class="dd-wz-block"></div>
+          </div>
+        </div>
+      </div>
+    </div>
     <div class="dd-fly" hidden>
       <div class="dd-fc dd-fc-tile">
         <div class="dd-sh"></div>
