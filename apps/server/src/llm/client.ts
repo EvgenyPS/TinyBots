@@ -8,6 +8,7 @@
  */
 
 import { logSafe, rememberSecret } from '../redact.js'
+import type { ResponseFormat } from './format.js'
 import { completionsUrl, ensureBaseUrl, type Resolver } from './ssrf.js'
 
 export const LLM_TIMEOUT_MS = 60_000
@@ -188,6 +189,8 @@ export async function completeChat(input: {
   signal?: AbortSignal
   messages?: ChatTurnMessage[]
   tools?: unknown[]
+  /** json_schema. Чат пульта поле не ставит. Ошибка провайдера — один повтор без него. */
+  responseFormat?: ResponseFormat
 }): Promise<LlmResult> {
   rememberSecret(input.apiKey)
   const allowed = await ensureBaseUrl(input.baseUrl, input.lookup)
@@ -205,16 +208,20 @@ export async function completeChat(input: {
   const sleep = input.sleep ?? defaultSleep
   const timeoutMs = input.timeoutMs ?? LLM_TIMEOUT_MS
   const plain = input.messages === undefined && (input.tools === undefined || input.tools.length === 0)
-  const body = plain
-    ? JSON.stringify({
-      model: input.model,
-      stream: false,
-      messages: [
-        { role: 'system', content: input.system },
-        { role: 'user', content: input.user },
-      ],
-    })
-    : JSON.stringify({
+  const payload = (withFormat: boolean): string => {
+    const format = withFormat && input.responseFormat ? { response_format: input.responseFormat } : {}
+    if (plain) {
+      return JSON.stringify({
+        model: input.model,
+        stream: false,
+        messages: [
+          { role: 'system', content: input.system },
+          { role: 'user', content: input.user },
+        ],
+        ...format,
+      })
+    }
+    return JSON.stringify({
       model: input.model,
       stream: false,
       messages: (input.messages ?? []).map((message) => {
@@ -235,21 +242,26 @@ export async function completeChat(input: {
         return { role: message.role, content: message.content }
       }),
       ...(input.tools && input.tools.length > 0 ? { tools: input.tools } : {}),
+      ...format,
     })
+  }
+  let useFormat = Boolean(input.responseFormat)
+  let formatRetried = false
   const signal = input.signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), input.signal]) : AbortSignal.timeout(timeoutMs)
+  const post = (withFormat: boolean): Promise<Response> => fetchImpl(endpoint, {
+    method: 'POST',
+    redirect: 'manual',
+    signal,
+    headers: {
+      Authorization: `Bearer ${input.apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: payload(withFormat),
+  })
   for (let attempt = 1; attempt <= LLM_MAX_ATTEMPTS; attempt += 1) {
     let response: Response
     try {
-      response = await fetchImpl(endpoint, {
-        method: 'POST',
-        redirect: 'manual',
-        signal,
-        headers: {
-          Authorization: `Bearer ${input.apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body,
-      })
+      response = await post(useFormat)
     } catch (error) {
       if (isTimeout(error)) {
         logSafe('llm: таймаут')
@@ -261,6 +273,27 @@ export async function completeChat(input: {
     if (response.status >= 300 && response.status < 400) {
       logSafe('llm: редирект')
       return fail('redirect')
+    }
+    // Тело ошибки не читаем: там бывает ключ. Один повтор без схемы, попытки 429 не съедаем.
+    if ((response.status === 400 || response.status === 422) && useFormat && !formatRetried) {
+      formatRetried = true
+      useFormat = false
+      await response.body?.cancel().catch(() => undefined)
+      logSafe('llm: формат ответа не принят, повтор без схемы')
+      try {
+        response = await post(false)
+      } catch (error) {
+        if (isTimeout(error)) {
+          logSafe('llm: таймаут')
+          return fail('timeout')
+        }
+        logSafe('llm: сеть')
+        return fail('network')
+      }
+      if (response.status >= 300 && response.status < 400) {
+        logSafe('llm: редирект')
+        return fail('redirect')
+      }
     }
     if (response.status === 401) {
       logSafe('llm: 401')

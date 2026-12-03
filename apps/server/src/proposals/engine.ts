@@ -9,6 +9,7 @@
 import { lstat, mkdir, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { canProposalTransition, type Proposal } from '@tinybots/schema'
+import { readCommitCi } from '../git/github.js'
 import { ApplyKilled, acceptProjectFiles, restoreProjectFiles, sha256Of } from '../merge/files-apply.js'
 import { redact } from '../redact.js'
 import { readNoFollow } from '../store/nofollow.js'
@@ -270,6 +271,47 @@ async function conflict(dataDir: string, item: Proposal, at: string, by: string,
   return next
 }
 
+export type ProposalCiInput = {
+  repo?: string | null
+  token?: string
+  apiBase?: string
+  fetchImpl?: typeof fetch
+  sleep?: (ms: number) => Promise<void>
+  now?: () => number
+}
+
+/**
+ * После успешного git-apply читаем check-runs уже записанного коммита.
+ * Ветку не пушим и ссылку не подменяем. Нет данных — не зелёный и не откат.
+ * Красный CI остаётся applied: переход applied → conflict в автомате нет, откат молча запрещён.
+ * Владелец видит поле ci.
+ */
+async function noteCi(dataDir: string, proposal: Proposal, ci?: ProposalCiInput): Promise<void> {
+  const sha = proposal.git?.commit ?? ''
+  const repo = ci?.repo?.trim() ?? ''
+  const token = ci?.token?.trim() ?? ''
+  let recorded: NonNullable<Proposal['ci']> = { status: 'unknown', detail: 'CI нет данных' }
+  if (sha && repo && token) {
+    try {
+      recorded = await readCommitCi({
+        token,
+        repo,
+        sha,
+        apiBase: ci?.apiBase?.trim() || 'https://api.github.com',
+        fetchImpl: ci?.fetchImpl,
+        sleep: ci?.sleep,
+        now: ci?.now,
+      })
+    } catch {
+      recorded = { status: 'unknown', detail: 'CI нет данных' }
+    }
+  }
+  if (token.length >= 8 && JSON.stringify(recorded).includes(token)) {
+    recorded = { status: 'unknown', detail: 'CI нет данных' }
+  }
+  await writeProposal(dataDir, { ...proposal, ci: recorded })
+}
+
 export async function applyProposal(input: {
   dataDir: string
   projectReal: string
@@ -279,6 +321,7 @@ export async function applyProposal(input: {
   now: Date
   by: string
   hooks?: EngineHooks
+  ci?: ProposalCiInput
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   return withProposalQueue(async () => {
     const item = readProposal(input.dataDir, input.id)
@@ -320,7 +363,11 @@ export async function applyProposal(input: {
         by: input.by,
         hooks: input.hooks,
       })
-      return result.ok ? { ok: true } : { ok: false, error: result.error }
+      if (!result.ok) {
+        return { ok: false, error: result.error }
+      }
+      await noteCi(input.dataDir, result.proposal, input.ci)
+      return { ok: true }
     }
     for (const file of item.files) {
       const post = path.join(proposalDir(input.dataDir, item.id), 'post', file.path)

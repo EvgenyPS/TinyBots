@@ -39,12 +39,18 @@ function stop(child: ChildProcess): Promise<void> {
 export async function boot(configPath: string, nowIso = NOW, extraEnv: Record<string, string> = {}): Promise<Running> {
   const child = spawn(process.execPath, [path.join(process.cwd(), 'e2e', 'boot.mjs')], {
     cwd: process.cwd(),
-    env: {
-      ...process.env,
-      TINYBOTS_CONFIG: configPath,
-      TINYBOTS_NOW: nowIso,
-      ...extraEnv,
-    },
+    env: (() => {
+      // Токен раннера не должен увести apply git-предложения в api.github.com.
+      // Тест, которому нужен мок, передаёт GITHUB_TOKEN сам.
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        TINYBOTS_CONFIG: configPath,
+        TINYBOTS_NOW: nowIso,
+      }
+      delete env.GITHUB_TOKEN
+      delete env.GITHUB_API_BASE
+      return { ...env, ...extraEnv }
+    })(),
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   const logged: Buffer[] = []

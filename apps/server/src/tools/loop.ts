@@ -9,9 +9,10 @@
  */
 
 import { completeChat, type ChatTurnMessage, type TokenUsage, type ToolCall } from '../llm/client.js'
+import type { ResponseFormat } from '../llm/format.js'
 import { trimContext } from '../llm/context.js'
 import { redact } from '../redact.js'
-import { runTool, toolDefinitions, type ToolRunContext } from './call.js'
+import { runTool, toolDefinitions, type ReadMemo, type ToolRunContext } from './call.js'
 import {
   MODEL_REQUEST_LIMIT,
   TOOL_CALL_LIMIT,
@@ -115,6 +116,8 @@ export async function runToolLoop(input: {
   messages?: ChatTurnMessage[]
   /** Потолок токенов. Нет числа — повторно не режем, так устроены старые тесты. */
   contextLimit?: number
+  /** Схема сдачи. Чат пульта её не передаёт. */
+  responseFormat?: ResponseFormat
 }): Promise<LoopResult> {
   const sleep = input.sleep ?? ((ms: number) => new Promise((resolve) => {
     setTimeout(resolve, ms)
@@ -135,6 +138,7 @@ export async function runToolLoop(input: {
   let calls = 0
   let output = 0
   let proposalId: string | null = null
+  const reads = new Map<string, ReadMemo>()
   try {
     while (requests < MODEL_REQUEST_LIMIT) {
       if (deadline.signal.aborted) {
@@ -154,6 +158,7 @@ export async function runToolLoop(input: {
         sleep,
         timeoutMs: input.timeoutMs,
         signal: deadline.signal,
+        responseFormat: input.responseFormat,
       })
       if (!spoken.ok) {
         if (deadline.signal.aborted) {
@@ -172,7 +177,7 @@ export async function runToolLoop(input: {
       })
       for (const call of spoken.toolCalls) {
         if (calls >= TOOL_CALL_LIMIT || output >= TOOL_OUTPUT_LIMIT) {
-          return finishLimit(input, messages, tools, usage, requests, calls >= TOOL_CALL_LIMIT ? 'больше 16 вызовов' : 'вывод больше 256 КиБ', deadline.signal, sleep, input.contextLimit)
+          return finishLimit(input, messages, tools, usage, requests, calls >= TOOL_CALL_LIMIT ? 'больше 16 вызовов' : 'вывод больше 256 КиБ', deadline.signal, sleep, input.contextLimit, input.responseFormat)
         }
         calls += 1
         let raw: string
@@ -181,7 +186,8 @@ export async function runToolLoop(input: {
           if (channel && call.name === 'http_request') {
             raw = await withTimeout((signal) => channel.run(call.arguments, signal), sleep, deadline.signal)
           } else if (input.ctx) {
-            raw = await withTimeout((signal) => runTool(input.ctx as ToolRunContext, call.name, call.arguments, undefined, signal), sleep, deadline.signal)
+            const ctx = { ...input.ctx, reads, readCall: calls }
+            raw = await withTimeout((signal) => runTool(ctx, call.name, call.arguments, undefined, signal), sleep, deadline.signal)
           } else {
             raw = JSON.stringify({ ok: false, error: 'неизвестный инструмент' })
           }
@@ -191,7 +197,7 @@ export async function runToolLoop(input: {
         const shown = `${TOOL_DATA_MARK}\n${maskToolText(redact(raw))}`
         output += Buffer.byteLength(shown)
         if (output > TOOL_OUTPUT_LIMIT) {
-          return finishLimit(input, messages, tools, usage, requests, 'вывод больше 256 КиБ', deadline.signal, sleep, input.contextLimit)
+          return finishLimit(input, messages, tools, usage, requests, 'вывод больше 256 КиБ', deadline.signal, sleep, input.contextLimit, input.responseFormat)
         }
         const made = raw.includes('"id":"') ? /"id":"([a-z0-9-]{1,64})"/.exec(raw) : null
         if (made?.[1] && raw.includes('"ok":true') && call.name === 'propose_patch') {
@@ -225,6 +231,7 @@ async function finishLimit(
   signal: AbortSignal,
   sleep: (ms: number) => Promise<void>,
   contextLimit?: number,
+  responseFormat?: ResponseFormat,
 ): Promise<LoopResult> {
   if (requests >= MODEL_REQUEST_LIMIT) {
     return { ok: false, error: 'limit', message: `Ход остановлен: ${reason}.`, usage }
@@ -244,6 +251,7 @@ async function finishLimit(
     sleep,
     timeoutMs: input.timeoutMs,
     signal,
+    responseFormat,
   })
   if (!spoken.ok) {
     return { ok: false, error: 'limit', message: `Ход остановлен: ${reason}.`, usage }

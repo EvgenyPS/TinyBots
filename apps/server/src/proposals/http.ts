@@ -75,7 +75,16 @@ async function act(
   const result = kind === 'reject'
     ? await rejectProposal(common)
     : kind === 'apply'
-      ? await applyProposal({ ...common, projectReal: real, launcherCwd: root })
+      ? await applyProposal({
+        ...common,
+        projectReal: real,
+        launcherCwd: root,
+        ci: {
+          repo: project?.source.git?.repo ?? null,
+          token: process.env.GITHUB_TOKEN ?? '',
+          apiBase: process.env.GITHUB_API_BASE?.trim() || 'https://api.github.com',
+        },
+      })
       : await revertProposal({ ...common, projectReal: real, launcherCwd: root })
   if (!result.ok) {
     const named = result.error === 'patch_sha256' || result.error === 'invalid_state' || result.error === 'missing'
@@ -143,6 +152,7 @@ export async function getProposals(root: string, options: LaunchOptions | undefi
     commit: item.git?.commit ? item.git.commit.slice(0, 7) : null,
     files: item.files.map((file) => ({ path: file.path, is_new: file.base_sha256 === null })),
     diff: readDiff(dataDir.dir, item.id),
+    ci: item.ci ? { status: item.ci.status, detail: item.ci.detail } : null,
   }))
   return { status: 200, body: { ok: true, proposals: items, storage_warning: await storageWarning(dataDir.dir) } }
 }

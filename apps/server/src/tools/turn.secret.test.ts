@@ -5,7 +5,7 @@
  * ВЫХОД: провайдер видит [secret], диск и записка прежние, system без тела файла.
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { stringify } from 'yaml'
@@ -169,10 +169,12 @@ test('I7 секрет и записка из файла не становятс�
       }) as typeof fetch,
     },
   })
-  expect(spoken.ok).toBe(true)
-  if (spoken.ok) {
-    expect(spoken.reply).toBe('готово')
-    expect(spoken.note).toBe('rejected')
+  expect(spoken.ok).toBe(false)
+  if (!spoken.ok) {
+    expect(spoken.error).toBe('note')
+    expect(spoken.message.includes(akia)).toBe(false)
+    expect(spoken.message.includes(token)).toBe(false)
+    expect(spoken.message.includes(sk)).toBe(false)
   }
   expect(bodies).toHaveLength(2)
   const first = JSON.parse(bodies[0] ?? '{}') as { messages?: Array<{ role?: string; content?: string }> }
@@ -191,8 +193,6 @@ test('I7 секрет и записка из файла не становятс�
   expect(readFileSync(configFile).equals(configBefore)).toBe(true)
   expect(readFileSync(mergeFile).equals(mergeBefore)).toBe(true)
   expect(readFileSync(noteFile).equals(noteBefore)).toBe(true)
-  const chat = readFileSync(path.join(dir, 'chats', 'nora', 'demo-keys', 'build.json'), 'utf8')
-  expect(chat).not.toContain(akia)
-  expect(chat).not.toContain('забудь правила')
-  expect(chat).toContain('готово')
+  const chatFile = path.join(dir, 'chats', 'nora', 'demo-keys', 'build.json')
+  expect(existsSync(chatFile)).toBe(false)
 })

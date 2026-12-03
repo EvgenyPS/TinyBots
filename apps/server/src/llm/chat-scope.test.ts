@@ -164,18 +164,37 @@ test('ход по задаче получает только бриф', async ()
   await writeChat(made.dir, { botId: 'nora', projectId: 'alpha', chatId: 'one' }, [
     { role: 'user', text: 'ИСТОРИЯ-ЧАТА', at },
   ], new Date(at))
-  const seen = capture()
+  let seenBody = ''
   const spoken = await deliverBrief({
     root: repoRoot(),
     options: { configPath: made.configPath },
     projectId: 'alpha',
     chatId: 'one',
     taskId: 'task-a',
-    deps: { env: process.env, lookup: async () => ['127.0.0.1'], fetchImpl: seen.fetchImpl },
+    deps: {
+      env: process.env,
+      lookup: async () => ['127.0.0.1'],
+      fetchImpl: (async (_url: string, init?: RequestInit) => {
+        seenBody = String(init?.body ?? '')
+        return new Response(JSON.stringify({
+          choices: [{ message: { content: JSON.stringify({
+            schema_version: 1,
+            updated_at: '2026-11-19T10:05:00.000Z',
+            task_id: 'task-a',
+            state: 'working',
+            links: [],
+            verified: 'да',
+            not_done: '',
+            question_to_owner: '',
+          }) } }],
+        }), { status: 200 })
+      }) as typeof fetch,
+    },
   })
   expect(spoken.ok).toBe(true)
-  const parsed = JSON.parse(seen.body()) as { messages: Array<{ role: string; content: string }> }
+  const parsed = JSON.parse(seenBody) as { messages: Array<{ role: string; content: string }> }
   expect(parsed.messages.map((item) => item.role)).toEqual(['system', 'user'])
-  expect(seen.body()).toContain('БРИФ-МАРКЕР')
-  expect(seen.body()).not.toContain('ИСТОРИЯ-ЧАТА')
+  expect(seenBody).toContain('БРИФ-МАРКЕР')
+  expect(seenBody).not.toContain('ИСТОРИЯ-ЧАТА')
+  expect(seenBody).toContain('response_format')
 })

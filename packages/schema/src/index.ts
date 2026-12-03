@@ -52,6 +52,7 @@ export {
 } from './models.js'
 export { wakeCountSchema, type WakeCount } from './wake.js'
 export {
+  PROPOSAL_CI,
   PROPOSAL_STATES,
   PROPOSAL_TRANSITIONS,
   canProposalTransition,
@@ -72,7 +73,7 @@ export {
 export { decisionSchema, feedbackSchema, type Feedback, type OwnerDecision } from './outbox.js'
 export { statusSchema, type StatusReport } from './status.js'
 export { syncManifestSchema, type SyncManifest } from './sync.js'
-export { queueSchema, taskSchema, type Task } from './task.js'
+export { queueSchema, taskLeaseSchema, taskSchema, type Task } from './task.js'
 export { usageSchema, type UsageSnapshot } from './usage.js'
 
 /** Имя пакета, чтобы workspace-ссылка была настоящей уже в каркасе. */

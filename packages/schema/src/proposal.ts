@@ -10,6 +10,9 @@
 import { z } from 'zod'
 import { idSchema, isoSchema, schemaVersionSchema } from './common.js'
 
+/** Итог чтения CI. Сырого ответа GitHub здесь нет. */
+export const PROPOSAL_CI = ['passed', 'failed', 'unknown'] as const
+
 export const PROPOSAL_STATES = [
   'proposed',
   'applying',
@@ -77,6 +80,15 @@ const gitSchema = z.strictObject({
   commit: z.string().regex(OID).nullable(),
 })
 
+/**
+ * Короткий итог CI после git-apply. detail — фраза для владельца, без токена и без тела GitHub.
+ * Старые предложения поля не имеют.
+ */
+const ciSchema = z.strictObject({
+  status: z.enum(PROPOSAL_CI),
+  detail: z.string().min(1).max(200),
+})
+
 export const proposalSchema = z.strictObject({
   schema_version: schemaVersionSchema,
   id: idSchema,
@@ -90,6 +102,7 @@ export const proposalSchema = z.strictObject({
   files: z.array(fileSchema).min(1).max(20),
   history: z.array(historySchema).min(1),
   git: gitSchema.optional(),
+  ci: ciSchema.optional(),
 })
 
 export type Proposal = z.infer<typeof proposalSchema>

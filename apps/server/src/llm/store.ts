@@ -8,7 +8,7 @@
  * Очередь одна на все записи модели, чтобы два пробуждения не проскочили лимит.
  */
 
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync } from 'node:fs'
 import path from 'node:path'
 import {
   apiUsageSchema,
@@ -23,6 +23,7 @@ import {
   type Task,
 } from '@tinybots/schema'
 import { parse, stringify } from 'yaml'
+import { TASK_LEASE_TTL_MS } from '../tools/limits.js'
 import { redact } from '../redact.js'
 import { writeAtomic } from '../store/atomic.js'
 
@@ -154,6 +155,193 @@ export function readTask(dataDir: string, taskId: string): Task | null {
   } catch {
     return null
   }
+}
+
+/** Действующий держатель. Просроченный until сюда не попадает и задачу в done не переводит. */
+export function activeLeaseHolder(task: Task, now: Date): string | null {
+  const lease = task.lease
+  if (!lease) {
+    return null
+  }
+  const until = Date.parse(lease.until)
+  if (Number.isNaN(until) || until <= now.getTime()) {
+    return null
+  }
+  return lease.holder
+}
+
+export type LeaseClaim =
+  | { ok: true; task: Task }
+  | { ok: false; error: 'missing' | 'held' | 'race'; holder?: string }
+
+const LEASE_ATTEMPTS = 40
+const LEASE_WAIT_MS = 15
+const LEASE_LOCK_STALE_MS = 5_000
+
+function leaseLockPath(file: string): string {
+  return `${file}.lease.lock`
+}
+
+/** Эксклюзивный файл рядом с карточкой. wx не отдаёт замок двоим. Протухший замок снимаем. */
+function takeLeaseLock(file: string): number | null {
+  const lock = leaseLockPath(file)
+  try {
+    return openSync(lock, 'wx')
+  } catch (error) {
+    const code = error && typeof error === 'object' && 'code' in error ? (error as { code?: unknown }).code : ''
+    if (code !== 'EEXIST') {
+      throw error
+    }
+  }
+  try {
+    if (Date.now() - statSync(lock).mtimeMs > LEASE_LOCK_STALE_MS) {
+      unlinkSync(lock)
+      return openSync(lock, 'wx')
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+function dropLeaseLock(file: string, fd: number): void {
+  closeSync(fd)
+  try {
+    unlinkSync(leaseLockPath(file))
+  } catch {
+    // Замок уже снял тот, кто увидел его протухшим.
+  }
+}
+
+/**
+ * Сравнение на диске: перед rename сырой файл должен совпасть с тем, что разобрали.
+ * Замок не даёт двум ходам пройти проверку до записи. Чужой lease не перезаписывается.
+ * Свой продлевается. Просроченный снимается этой записью.
+ */
+export async function claimTaskLease(
+  dataDir: string,
+  taskId: string,
+  holder: string,
+  now: Date,
+  ttlMs = TASK_LEASE_TTL_MS,
+): Promise<LeaseClaim> {
+  const file = taskFile(dataDir, taskId)
+  if (!file) {
+    return { ok: false, error: 'missing' }
+  }
+  const until = new Date(now.getTime() + ttlMs).toISOString()
+  for (let attempt = 0; attempt < LEASE_ATTEMPTS; attempt += 1) {
+    const fd = takeLeaseLock(file)
+    if (fd === null) {
+      await new Promise((resolve) => {
+        setTimeout(resolve, LEASE_WAIT_MS)
+      })
+      continue
+    }
+    try {
+      let raw: string
+      try {
+        raw = readFileSync(file, 'utf8')
+      } catch {
+        return { ok: false, error: 'missing' }
+      }
+      const parsed = taskSchema.safeParse(parse(raw))
+      if (!parsed.success) {
+        return { ok: false, error: 'missing' }
+      }
+      const current = activeLeaseHolder(parsed.data, now)
+      if (current && current !== holder) {
+        return { ok: false, error: 'held', holder: current }
+      }
+      const next: Task = { ...parsed.data, lease: { holder, until } }
+      const body = stringify(next)
+      let changed = false
+      try {
+        await writeAtomic(file, body, {
+          beforeCommit: () => {
+            const again = readFileSync(file, 'utf8')
+            if (again !== raw) {
+              changed = true
+              throw new Error('lease_changed')
+            }
+          },
+        })
+      } catch (error) {
+        if (changed) {
+          continue
+        }
+        throw error
+      }
+      return { ok: true, task: next }
+    } finally {
+      dropLeaseLock(file, fd)
+    }
+  }
+  return { ok: false, error: 'race' }
+}
+
+export type LeaseRelease = 'released' | 'foreign' | 'missing' | 'race'
+
+/**
+ * Снимает бронь только у держателя. Чужая действующая остаётся на карточке.
+ * Зовётся после записки state done, не по таймеру.
+ */
+export async function releaseTaskLease(dataDir: string, taskId: string, holder: string): Promise<LeaseRelease> {
+  const file = taskFile(dataDir, taskId)
+  if (!file) {
+    return 'missing'
+  }
+  for (let attempt = 0; attempt < LEASE_ATTEMPTS; attempt += 1) {
+    const fd = takeLeaseLock(file)
+    if (fd === null) {
+      await new Promise((resolve) => {
+        setTimeout(resolve, LEASE_WAIT_MS)
+      })
+      continue
+    }
+    try {
+      let raw: string
+      try {
+        raw = readFileSync(file, 'utf8')
+      } catch {
+        return 'missing'
+      }
+      const parsed = taskSchema.safeParse(parse(raw))
+      if (!parsed.success) {
+        return 'missing'
+      }
+      if (!parsed.data.lease) {
+        return 'released'
+      }
+      if (parsed.data.lease.holder !== holder) {
+        return 'foreign'
+      }
+      const next: Task = { ...parsed.data }
+      delete next.lease
+      const body = stringify(next)
+      let changed = false
+      try {
+        await writeAtomic(file, body, {
+          beforeCommit: () => {
+            const again = readFileSync(file, 'utf8')
+            if (again !== raw) {
+              changed = true
+              throw new Error('lease_changed')
+            }
+          },
+        })
+      } catch (error) {
+        if (changed) {
+          continue
+        }
+        throw error
+      }
+      return 'released'
+    } finally {
+      dropLeaseLock(file, fd)
+    }
+  }
+  return 'race'
 }
 
 /** Лимит пробуждений. Исполнителя и главного не трогаем, в done сами не ставим. */

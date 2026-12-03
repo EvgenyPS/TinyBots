@@ -9,7 +9,7 @@ import path from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
 import { loadDotEnv } from '../env.js'
 import { logSafe } from '../redact.js'
-import { DOWN_WARNING, judgeScopes, loadGitSummary, MISSING_WARNING, UNKNOWN_WARNING, WRITE_WARNING } from './github.js'
+import { DOWN_WARNING, judgeScopes, loadGitSummary, MISSING_WARNING, readCommitCi, UNKNOWN_WARNING, WRITE_WARNING } from './github.js'
 
 const TOKEN = 'tb-readonly-sentinel'
 const dirs: string[] = []
@@ -72,7 +72,7 @@ test('D1 и G3: мок GitHub отдаёт коммиты, diffstat, PR и CI б
   const summary = await loadGitSummary({
     token: TOKEN,
     repo: 'example/demo-game',
-    apiBase: 'https://example.invalid',
+    apiBase: 'https://api.github.com',
     fetchImpl: fetchImpl as typeof fetch,
   })
   expect(summary.started).toBe(true)
@@ -85,7 +85,7 @@ test('D1 и G3: мок GitHub отдаёт коммиты, diffstat, PR и CI б
   const write = await loadGitSummary({
     token: TOKEN,
     repo: 'example/demo-game',
-    apiBase: 'https://example.invalid',
+    apiBase: 'https://api.github.com',
     fetchImpl: (async () => response(200, { login: 'demo' }, 'repo')) as typeof fetch,
   })
   expect(write.started).toBe(false)
@@ -94,7 +94,7 @@ test('D1 и G3: мок GitHub отдаёт коммиты, diffstat, PR и CI б
   const missing = await loadGitSummary({
     token: '',
     repo: 'example/demo-game',
-    apiBase: 'https://example.invalid',
+    apiBase: 'https://api.github.com',
     fetchImpl: fetchImpl as typeof fetch,
   })
   expect(missing.warning).toBe(MISSING_WARNING)
@@ -105,14 +105,14 @@ test('неподтверждённые права и обрыв сети не с
   const unknown = await loadGitSummary({
     token: TOKEN,
     repo: 'example/demo-game',
-    apiBase: 'https://example.invalid',
+    apiBase: 'https://api.github.com',
     fetchImpl: (async () => response(200, { login: 'demo' }, null)) as typeof fetch,
   })
   expect(unknown.warning).toBe(UNKNOWN_WARNING)
   const down = await loadGitSummary({
     token: TOKEN,
     repo: 'example/demo-game',
-    apiBase: 'https://example.invalid',
+    apiBase: 'https://api.github.com',
     fetchImpl: (async () => {
       throw new Error(`сеть ${TOKEN}`)
     }) as typeof fetch,
@@ -150,4 +150,188 @@ test('G4: токен и строка .env не попадают в журнал'
   expect(joined.includes(TOKEN)).toBe(false)
   expect(joined.includes(canary)).toBe(false)
   expect(joined.includes('[secret]')).toBe(true)
+})
+
+const SHA = 'a'.repeat(40)
+
+function ciFetch(plan: {
+  user?: number
+  scopes?: string | null
+  runs?: unknown
+  statuses?: unknown
+  checksStatus?: number
+  commit?: number
+  throwOn?: string
+}): typeof fetch {
+  return (async (url: string | URL, init?: RequestInit) => {
+    const text = String(url)
+    expect(init?.method ?? 'GET').toBe('GET')
+    expect(init?.redirect).toBe('error')
+    expect(init?.body).toBeUndefined()
+    if (plan.throwOn && text.includes(plan.throwOn)) {
+      throw new Error('network')
+    }
+    if (text.endsWith('/user')) {
+      const headers = new Headers()
+      if (plan.scopes) {
+        headers.set('x-oauth-scopes', plan.scopes)
+      }
+      return new Response('{}', { status: plan.user ?? 200, headers })
+    }
+    if (text.includes('/check-runs')) {
+      return new Response(JSON.stringify({ check_runs: plan.runs ?? [] }), { status: plan.checksStatus ?? 200 })
+    }
+    if (text.endsWith('/status')) {
+      return new Response(JSON.stringify({ statuses: plan.statuses ?? [] }), { status: 200 })
+    }
+    if (/\/commits\/[0-9a-f]{7,64}$/i.test(text)) {
+      return new Response('{}', { status: plan.commit ?? 200 })
+    }
+    return new Response('no', { status: 404 })
+  }) as typeof fetch
+}
+
+test('CI зелёный, красный, нет токена, 401, таймаут, токен не в ответе', async () => {
+  const logs: string[] = []
+  const original = console.info
+  console.info = (line: unknown) => {
+    logs.push(String(line))
+  }
+  try {
+    const green = await readCommitCi({
+      token: TOKEN,
+      repo: 'acme/demo',
+      sha: SHA,
+      apiBase: 'https://api.github.com',
+      fetchImpl: ciFetch({ scopes: 'read:org', runs: [{ name: 'build', status: 'completed', conclusion: 'success' }] }),
+    })
+    expect(green).toEqual({ status: 'passed', detail: 'проверки прошли' })
+    const red = await readCommitCi({
+      token: TOKEN,
+      repo: 'acme/demo',
+      sha: SHA,
+      apiBase: 'https://api.github.com',
+      fetchImpl: ciFetch({ scopes: 'read:org', runs: [{ name: 'build', status: 'completed', conclusion: 'failure' }] }),
+    })
+    expect(red).toEqual({ status: 'failed', detail: 'упала: build' })
+    let called = 0
+    const empty = await readCommitCi({
+      token: '',
+      repo: 'acme/demo',
+      sha: SHA,
+      apiBase: 'https://api.github.com',
+      fetchImpl: (async () => {
+        called += 1
+        return new Response('{}', { status: 200 })
+      }) as typeof fetch,
+    })
+    expect(empty).toEqual({ status: 'unknown', detail: 'CI нет данных' })
+    expect(called).toBe(0)
+    const denied = await readCommitCi({
+      token: TOKEN,
+      repo: 'acme/demo',
+      sha: SHA,
+      apiBase: 'https://api.github.com',
+      fetchImpl: ciFetch({ user: 401 }),
+    })
+    expect(denied).toEqual({ status: 'unknown', detail: 'CI нет данных' })
+    const write = await readCommitCi({
+      token: TOKEN,
+      repo: 'acme/demo',
+      sha: SHA,
+      apiBase: 'https://api.github.com',
+      fetchImpl: ciFetch({ scopes: 'repo' }),
+    })
+    expect(write).toEqual({ status: 'unknown', detail: 'не проверялся' })
+    let clock = 0
+    const pending = await readCommitCi({
+      token: TOKEN,
+      repo: 'acme/demo',
+      sha: SHA,
+      apiBase: 'https://api.github.com',
+      now: () => clock,
+      sleep: async () => {
+        clock = 60_000
+      },
+      fetchImpl: ciFetch({ scopes: 'read:org', runs: [{ name: 'build', status: 'queued', conclusion: '' }] }),
+    })
+    expect(pending).toEqual({ status: 'unknown', detail: 'не проверялся' })
+    const leaked = await readCommitCi({
+      token: TOKEN,
+      repo: 'acme/demo',
+      sha: SHA,
+      apiBase: 'https://api.github.com',
+      fetchImpl: ciFetch({
+        scopes: 'read:org',
+        runs: [{ name: TOKEN, status: 'completed', conclusion: 'failure' }],
+      }),
+    })
+    expect(JSON.stringify(leaked).includes(TOKEN)).toBe(false)
+    const down = await readCommitCi({
+      token: TOKEN,
+      repo: 'acme/demo',
+      sha: SHA,
+      apiBase: 'https://api.github.com',
+      fetchImpl: ciFetch({ throwOn: '/user' }),
+    })
+    expect(down).toEqual({ status: 'unknown', detail: 'CI нет данных' })
+    let checks = 0
+    const probe = ciFetch({ scopes: 'read:org', commit: 404 })
+    const missing = await readCommitCi({
+      token: TOKEN,
+      repo: 'acme/demo',
+      sha: SHA,
+      apiBase: 'https://api.github.com',
+      fetchImpl: (async (url: string | URL, init?: RequestInit) => {
+        const text = String(url)
+        if (text.includes('/check-runs') || text.endsWith('/status')) {
+          checks += 1
+        }
+        return probe(url, init)
+      }) as typeof fetch,
+    })
+    expect(missing).toEqual({ status: 'unknown', detail: 'CI: коммит не запушен' })
+    expect(checks).toBe(0)
+    let refused = 0
+    const refuse = (async () => {
+      refused += 1
+      return new Response('no', { status: 200 })
+    }) as typeof fetch
+    const badBase = await readCommitCi({
+      token: TOKEN,
+      repo: 'acme/demo',
+      sha: SHA,
+      apiBase: 'https://evil.example',
+      fetchImpl: refuse,
+    })
+    const httpBase = await readCommitCi({
+      token: TOKEN,
+      repo: 'acme/demo',
+      sha: SHA,
+      apiBase: 'http://api.github.com',
+      fetchImpl: refuse,
+    })
+    const dotted = await readCommitCi({
+      token: TOKEN,
+      repo: 'acme/..',
+      sha: SHA,
+      apiBase: 'https://api.github.com',
+      fetchImpl: refuse,
+    })
+    const parent = await readCommitCi({
+      token: TOKEN,
+      repo: '../demo',
+      sha: SHA,
+      apiBase: 'https://api.github.com',
+      fetchImpl: refuse,
+    })
+    expect(badBase).toEqual({ status: 'unknown', detail: 'CI нет данных' })
+    expect(httpBase).toEqual({ status: 'unknown', detail: 'CI нет данных' })
+    expect(dotted).toEqual({ status: 'unknown', detail: 'CI нет данных' })
+    expect(parent).toEqual({ status: 'unknown', detail: 'CI нет данных' })
+    expect(refused).toBe(0)
+  } finally {
+    console.info = original
+  }
+  expect(logs.join('\n').includes(TOKEN)).toBe(false)
 })

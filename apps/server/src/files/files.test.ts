@@ -216,12 +216,12 @@ test('Н59: same-site и cross-site не доходят до GitHub', async () =
   try {
     server = await startServer({ port: 0, configPath: `${rel}/config.yaml` })
     const host = `${BIND_HOST}:${server.port}`
-    const cases: Array<{ site?: string; status: number; called: boolean }> = [
-      { site: 'same-site', status: 403, called: false },
-      { site: 'cross-site', status: 403, called: false },
-      { site: 'same-origin', status: 200, called: true },
-      { site: 'none', status: 200, called: true },
-      { status: 200, called: true },
+    const cases: Array<{ site?: string; status: number }> = [
+      { site: 'same-site', status: 403 },
+      { site: 'cross-site', status: 403 },
+      { site: 'same-origin', status: 200 },
+      { site: 'none', status: 200 },
+      { status: 200 },
     ]
     for (const item of cases) {
       hits = 0
@@ -231,7 +231,13 @@ test('Н59: same-site и cross-site не доходят до GitHub', async () =
       }
       const sent = await httpGet(server.port, '/api/git?project=demo-kit', headers)
       expect(sent.status, item.site ?? 'absent').toBe(item.status)
-      expect(hits > 0, item.site ?? 'absent').toBe(item.called)
+      expect(hits, item.site ?? 'absent').toBe(0)
+      expect(sent.text.includes('demo-read-token')).toBe(false)
+      if (item.status === 200) {
+        const body = JSON.parse(sent.text) as { started: boolean; warning: string | null }
+        expect(body.started).toBe(false)
+        expect(body.warning).toBe('GitHub не ответил. Вкладка Git не стартует.')
+      }
     }
   } finally {
     await server?.close()

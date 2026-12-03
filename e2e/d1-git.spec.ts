@@ -1,6 +1,6 @@
 /**
  * FILE: e2e/d1-git.spec.ts
- * НАЗНАЧЕНИЕ: D1, G3 и G4. GitHub — локальный мок, токена нет в бандле, ответе и логах.
+ * НАЗНАЧЕНИЕ: D1 и G3. Чужой GITHUB_API_BASE не получает токен. В бандле, ответе и логах токена нет.
  */
 
 import http from 'node:http'
@@ -12,8 +12,10 @@ import { boot, origin } from './harness'
 const TOKEN = 'tb-readonly-sentinel'
 const SHA = 'abc1234abc1234abc1234abc1234abc1234abc12'
 
-function githubMock(scopes: string): Promise<{ port: number; close: () => Promise<void> }> {
+function githubMock(scopes: string): Promise<{ port: number; hits: () => number; close: () => Promise<void> }> {
+  let hits = 0
   const server = http.createServer((req, res) => {
+    hits += 1
     const url = req.url ?? ''
     if (url.startsWith('/user')) {
       res.setHeader('X-OAuth-Scopes', scopes)
@@ -52,6 +54,7 @@ function githubMock(scopes: string): Promise<{ port: number; close: () => Promis
       const port = address && typeof address === 'object' ? address.port : 0
       resolve({
         port,
+        hits: () => hits,
         close: () => new Promise((done) => {
           server.close(() => done())
         }),
@@ -77,7 +80,7 @@ function bundleHasToken(): boolean {
   return files.some((file) => readFileSync(file).includes(Buffer.from(TOKEN)))
 }
 
-test('D1: коммиты, diffstat, PR и CI приходят без токена', async ({ page }) => {
+test('D1: чужой адрес API не получает токен и вкладку не открывает', async ({ page }) => {
   const mock = await githubMock('read:org')
   const server = await boot('demo/sets/primary/config.yaml', undefined, {
     GITHUB_TOKEN: TOKEN,
@@ -89,18 +92,14 @@ test('D1: коммиты, diffstat, PR и CI приходят без токен�
     const api = await page.request.get(`${base}/api/git?project=demo-game`)
     const raw = await api.text()
     expect(raw.includes(TOKEN)).toBe(false)
-    const body = JSON.parse(raw) as { started: boolean; commits: Array<{ message: string }>; diffstat: { additions: number }; pulls: Array<{ number: number }>; ci: Array<{ name: string }> }
-    expect(body.started).toBe(true)
-    expect(body.commits[0]?.message).toBe('Превью пресетов')
-    expect(body.diffstat.additions).toBe(18)
-    expect(body.pulls[0]?.number).toBe(3)
-    expect(body.ci[0]?.name).toBe('build')
+    const body = JSON.parse(raw) as { started: boolean; warning: string | null }
+    expect(body.started).toBe(false)
+    expect(body.warning).toBe('GitHub не ответил. Вкладка Git не стартует.')
+    expect(mock.hits()).toBe(0)
     await page.goto(base)
     await page.getByTestId('tab-git').click()
-    await expect(page.getByTestId('git-commits')).toContainText('Превью пресетов')
-    await expect(page.getByTestId('git-diffstat')).toContainText('+18')
-    await expect(page.getByTestId('git-pulls')).toContainText('PR #3')
-    await expect(page.getByTestId('git-ci')).toContainText('build')
+    await expect(page.getByTestId('git-tab-warning')).toContainText('GitHub не ответил')
+    await expect(page.getByTestId('git-commits')).toHaveCount(0)
     await expect(page.locator('body')).not.toContainText(TOKEN)
     expect(server.logs().includes(TOKEN)).toBe(false)
   } finally {
@@ -109,7 +108,7 @@ test('D1: коммиты, diffstat, PR и CI приходят без токен�
   }
 })
 
-test('G3: токен с записью показывает предупреждение и не стартует Git', async ({ page }) => {
+test('G3: токен с записью не уходит на чужой адрес', async ({ page }) => {
   const mock = await githubMock('repo')
   const server = await boot('demo/sets/primary/config.yaml', undefined, {
     GITHUB_TOKEN: TOKEN,
@@ -118,8 +117,9 @@ test('G3: токен с записью показывает предупрежд
   try {
     await page.goto(origin(server.port))
     await page.getByTestId('tab-git').click()
-    await expect(page.getByTestId('git-tab-warning')).toContainText('Токен GitHub с правами записи')
+    await expect(page.getByTestId('git-tab-warning')).toContainText('GitHub не ответил')
     await expect(page.getByTestId('git-commits')).toHaveCount(0)
+    expect(mock.hits()).toBe(0)
     expect(server.logs().includes(TOKEN)).toBe(false)
   } finally {
     await server.stop()

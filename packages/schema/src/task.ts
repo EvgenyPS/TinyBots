@@ -6,10 +6,20 @@
  */
 
 import { z } from 'zod'
-import { containedPathSchema, dueSchema, idSchema, versionFields } from './common.js'
+import { containedPathSchema, dueSchema, idSchema, isoSchema, versionFields } from './common.js'
 
 export const TASK_STATUSES = ['new', 'working', 'review', 'done', 'blocked'] as const
 export const REPLY_LIMITS = ['short', 'long'] as const
+
+/**
+ * Бронь задачи. holder — id бота, until — ISO с зоной.
+ * Поля нет у старых карточек: они по-прежнему валидны.
+ * Истечение until само не переводит status в done.
+ */
+export const taskLeaseSchema = z.strictObject({
+  holder: idSchema,
+  until: isoSchema,
+})
 
 // Путь режем сразу: SHA и ссылка на PR живут не в файловой системе конфига.
 const inputSchema = z.discriminatedUnion('kind', [
@@ -32,6 +42,7 @@ export const taskSchema = z.strictObject({
   reply_limit: z.enum(REPLY_LIMITS),
   due: dueSchema,
   status: z.enum(TASK_STATUSES),
+  lease: taskLeaseSchema.optional(),
 })
 
 export type Task = z.infer<typeof taskSchema>

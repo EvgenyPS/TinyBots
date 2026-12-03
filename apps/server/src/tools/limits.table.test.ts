@@ -5,6 +5,7 @@
  * ВЫХОД: отказ с понятной причиной. Дедлайн 180 с крутится на фейковых таймерах.
  */
 
+import { createHash } from 'node:crypto'
 import { closeSync, ftruncateSync, mkdirSync, openSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -246,8 +247,8 @@ test('I5 ход: 16 вызовов, 6 запросов и 256 КиБ вывод�
   const { root, data } = await scratch()
   await writeFile(path.join(root, 'note.txt'), 'old\n')
   const payload = 'a'.repeat(60_000)
-  await writeFile(path.join(root, 'big.txt'), payload)
-  const one = Buffer.byteLength(`${TOOL_DATA_MARK}\n${JSON.stringify({ ok: true, path: 'big.txt', text: payload, lines: 1 })}`)
+  const sha = createHash('sha256').update(payload).digest('hex')
+  const one = Buffer.byteLength(`${TOOL_DATA_MARK}\n${JSON.stringify({ ok: true, path: 'f0.txt', text: payload, lines: 1, sha256: sha, total_lines: 1 })}`)
   const callsOk = Math.floor(TOOL_OUTPUT_LIMIT / one)
   expect(callsOk).toBeGreaterThan(0)
   expect(callsOk).toBeLessThan(TOOL_CALL_LIMIT)
@@ -337,11 +338,27 @@ test('I5 ход: 16 вызовов, 6 запросов и 256 КиБ вывод�
   }
   expect(seventh.bodies).toHaveLength(MODEL_REQUEST_LIMIT)
 
+  for (let index = 0; index < callsOk + 1; index += 1) {
+    await writeFile(path.join(root, `f${index}.txt`), payload)
+  }
+  const manyFiles = (count: number): unknown => ({
+    choices: [{
+      message: {
+        content: '',
+        tool_calls: Array.from({ length: count }, (_, index) => ({
+          id: `b${index}`,
+          type: 'function',
+          function: { name: 'read_file', arguments: JSON.stringify({ path: `f${index}.txt` }) },
+        })),
+      },
+    }],
+    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+  })
   step = 0
   const bytesOk = loop(() => {
     step += 1
     if (step === 1) {
-      return many(callsOk, 'big.txt')
+      return manyFiles(callsOk)
     }
     return textReply('влезло')
   })
@@ -352,7 +369,7 @@ test('I5 ход: 16 вызовов, 6 запросов и 256 КиБ вывод�
   const bytesOver = loop((body) => {
     step += 1
     if (step === 1) {
-      return many(callsOk + 1, 'big.txt')
+      return manyFiles(callsOk + 1)
     }
     expect(body).toContain('256')
     return textReply('не влезло')

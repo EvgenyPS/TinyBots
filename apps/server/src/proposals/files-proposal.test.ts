@@ -391,3 +391,50 @@ test.skipIf(process.platform === 'win32')('I12 режим +x переживае�
   expect(applied.ok).toBe(true)
   expect((await stat(file)).mode & 0o111).not.toBe(0)
 })
+
+test('режим files не читает CI, даже если токен передан', async () => {
+  const { project, data } = await world()
+  const token = `gh${'p_'}${'z'.repeat(20)}`
+  const made = await createProposal({
+    projectReal: project,
+    dataDir: data,
+    dataReal: data,
+    launcherCwd: project,
+    configReal: null,
+    respectGitignore: true,
+    projectId: 'demo-keys',
+    botId: 'nora',
+    summary: 'правка',
+    diff: diff('note.txt', 'old', 'new'),
+    now: NOW,
+    applyMode: 'files',
+  })
+  if (!made.ok) {
+    throw new Error(made.error)
+  }
+  let called = 0
+  const row = readProposal(data, made.id)
+  const applied = await applyProposal({
+    dataDir: data,
+    projectReal: project,
+    launcherCwd: project,
+    id: made.id,
+    patchSha: row?.patch_sha256 ?? '',
+    now: NOW,
+    by: 'owner',
+    ci: {
+      repo: 'acme/demo',
+      token,
+      apiBase: 'https://example.test',
+      fetchImpl: (async () => {
+        called += 1
+        return new Response('{}', { status: 200 })
+      }) as typeof fetch,
+    },
+  })
+  expect(applied.ok).toBe(true)
+  expect(called).toBe(0)
+  const saved = JSON.stringify(readProposal(data, made.id))
+  expect(saved.includes(token)).toBe(false)
+  expect(saved.includes('"ci"')).toBe(false)
+})
