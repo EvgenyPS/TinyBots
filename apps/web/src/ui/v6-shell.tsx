@@ -616,7 +616,7 @@ export function Dashboard() {
   return (
     <div className="app" data-testid="shell">
       <nav className="rail" aria-label="Проекты">
-        <div className="logo" title="Пульт" />
+        <img className="logo" src="/icon.svg" alt="" title="Пульт" width={32} height={32} />
         {data.projects.map((item, index) => (
           <button
             key={item.id}

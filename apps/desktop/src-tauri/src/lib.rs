@@ -19,6 +19,16 @@ use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 const BUSY: &str = "Порт 8787 занят другим процессом";
 const FAILED: &str = "Сервер не стартовал";
 const WAIT_LIMIT: Duration = Duration::from_secs(15);
+const HANDOFF_WATCHDOG_FULL: Duration = Duration::from_millis(2500);
+const HANDOFF_WATCHDOG_SHORT: Duration = Duration::from_millis(1000);
+const FAIL_FADE: Duration = Duration::from_millis(300);
+const INTRO_MIN: Duration = Duration::from_millis(3800);
+/// Одна строка в каталоге данных: версия, которую уже показали на пульте.
+const LAST_SHOWN: &str = "last-shown-version";
+
+struct BootClock {
+    opened: Instant,
+}
 
 struct Sidecar {
     child: Mutex<Option<Arc<spawn::OwnedProc>>>,
@@ -117,6 +127,10 @@ fn open_window(app: &tauri::AppHandle, page: &str, script: Option<&str>, width: 
     if let Some(script) = script {
         builder = builder.initialization_script(script);
     }
+    // Ранний port-busy 720×420 меньше этого минимума, его не сжимаем.
+    if width >= 960.0 {
+        builder = builder.min_inner_size(960.0, 600.0);
+    }
     builder.build()?;
     Ok(())
 }
@@ -166,20 +180,115 @@ fn navigate(app: &tauri::AppHandle, page: &str) {
     });
 }
 
-fn show_result(app: &tauri::AppHandle, token: &str, end: LaunchEnd, log_path: &str) {
-    if matches!(end, LaunchEnd::Stopped) {
-        return;
+/// Нет файла или другая версия — полное интро. Та же строка, с trim — короткое.
+fn mode_from_seen(seen: Option<&str>, now: &str) -> &'static str {
+    if seen.map(str::trim) == Some(now) {
+        "short"
+    } else {
+        "full"
     }
-    let page = match &end {
-        LaunchEnd::Ready => "index.html",
-        LaunchEnd::Busy => "port-busy.html",
+}
+
+fn handoff_mode(app: &tauri::AppHandle) -> &'static str {
+    let now = app.package_info().version.to_string();
+    let seen = app
+        .path()
+        .app_data_dir()
+        .ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join(LAST_SHOWN)).ok());
+    mode_from_seen(seen.as_deref(), now.as_str())
+}
+
+fn remember_shown(app: &tauri::AppHandle) {
+    let Ok(dir) = app.path().app_data_dir() else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join(LAST_SHOWN), app.package_info().version.to_string());
+}
+
+fn window_path_ends(app: &tauri::AppHandle, suffix: &str) -> bool {
+    app.get_webview_window("main")
+        .and_then(|window| window.url().ok())
+        .is_some_and(|url| url.path().ends_with(suffix))
+}
+
+/// Ждём, пока окно загрузки реально открыто: часы ставятся после `open_window`.
+fn wait_boot_clock(app: &tauri::AppHandle) -> Option<Instant> {
+    loop {
+        if let Some(clock) = app.try_state::<BootClock>() {
+            return Some(clock.opened);
+        }
+        let stopped = app
+            .try_state::<Sidecar>()
+            .is_some_and(|state| state.stop.load(Ordering::SeqCst));
+        if stopped {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Минимум 3,8 с интро с момента, когда окно уже видно, затем две константы eval.
+/// Версию пишем только если окно есть: страница сама уходит на пульт,
+/// сторож — если она всё ещё на загрузке или на экране таймаута.
+fn leave_ready(app: &tauri::AppHandle) {
+    let Some(opened) = wait_boot_clock(app) else {
+        return;
+    };
+    let rest = INTRO_MIN.saturating_sub(opened.elapsed());
+    if !rest.is_zero() {
+        std::thread::sleep(rest);
+    }
+    let mode = handoff_mode(app);
+    // handoff раньше state: наблюдатель читает уже выставленный режим.
+    let js = match mode {
+        "full" => "document.documentElement.dataset.handoff=\"full\";document.documentElement.dataset.state=\"ready\"",
+        _ => "document.documentElement.dataset.handoff=\"short\";document.documentElement.dataset.state=\"ready\"",
+    };
+    let had_window = app.get_webview_window("main").is_some();
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.eval(js);
+    }
+    std::thread::sleep(if mode == "full" {
+        HANDOFF_WATCHDOG_FULL
+    } else {
+        HANDOFF_WATCHDOG_SHORT
+    });
+    let still_loading = window_path_ends(app, "/loading.html");
+    // Таймаут 15 с уже мог открыть ошибку, не гася sidecar. Готовность всё равно ведёт на пульт.
+    let timeout_page = window_path_ends(app, "/server-failed.html");
+    if still_loading || timeout_page {
+        navigate(app, "index.html");
+    }
+    // Окно могло появиться уже после eval: версию пишем, только если пульт есть чему показать.
+    let showed = had_window || app.get_webview_window("main").is_some();
+    if showed {
+        remember_shown(app);
+    }
+}
+
+/// Ошибка и таймаут: погасить за 300 мс и открыть страницу. Версию не пишем.
+fn leave(app: &tauri::AppHandle, kind: &str, page: &str) {
+    if kind == "fail" {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.eval("document.documentElement.dataset.state=\"fail\"");
+        }
+        std::thread::sleep(FAIL_FADE);
+    }
+    navigate(app, page);
+}
+
+fn show_result(app: &tauri::AppHandle, token: &str, end: LaunchEnd, log_path: &str) {
+    match &end {
+        LaunchEnd::Stopped => {}
+        LaunchEnd::Ready => leave_ready(app),
+        LaunchEnd::Busy => leave(app, "fail", "port-busy.html"),
         LaunchEnd::Failed(reason) => {
             note_failure(app, token, reason, log_path);
-            "server-failed.html"
+            leave(app, "fail", "server-failed.html");
         }
-        LaunchEnd::Stopped => return,
-    };
-    navigate(app, page);
+    }
 }
 
 fn log_line(log: &Mutex<tinybots_log::LaunchLog>, text: &str) {
@@ -332,7 +441,7 @@ fn run_sidecar(
             noted_timeout = true;
             log_line(log, "таймаут 15 с");
             note_failure(app, token, "Сервер не ответил за 15 с", log_path);
-            navigate(app, "server-failed.html");
+            leave(app, "fail", "server-failed.html");
         }
         std::thread::sleep(Duration::from_millis(150));
     }
@@ -391,6 +500,10 @@ fn boot(app: &tauri::AppHandle) -> tauri::Result<()> {
         }
         return Err(error);
     }
+    // Часы после окна: 3,8 с считаются от видимой загрузки, не от старта потока.
+    app.manage(BootClock {
+        opened: Instant::now(),
+    });
     Ok(())
 }
 
@@ -478,6 +591,26 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::spawn::listening_pid;
+    use super::{mode_from_seen, HANDOFF_WATCHDOG_FULL, HANDOFF_WATCHDOG_SHORT, INTRO_MIN, LAST_SHOWN};
+    use std::time::Duration;
+
+    #[test]
+    fn handoff_full_without_same_version() {
+        assert_eq!(mode_from_seen(None, "0.3.7"), "full");
+        assert_eq!(mode_from_seen(Some("0.3.6"), "0.3.7"), "full");
+        assert_eq!(mode_from_seen(Some(""), "0.3.7"), "full");
+        assert_eq!(mode_from_seen(Some("0.3.7"), "0.3.7"), "short");
+        assert_eq!(mode_from_seen(Some("0.3.7\n"), "0.3.7"), "short");
+        assert_eq!(mode_from_seen(Some("  0.3.7\r\n"), "0.3.7"), "short");
+    }
+
+    #[test]
+    fn handoff_watchdog_and_intro_min() {
+        assert_eq!(HANDOFF_WATCHDOG_SHORT, Duration::from_millis(1000));
+        assert_eq!(HANDOFF_WATCHDOG_FULL, Duration::from_millis(2500));
+        assert_eq!(INTRO_MIN, Duration::from_millis(3800));
+        assert_eq!(LAST_SHOWN, "last-shown-version");
+    }
 
     #[test]
     fn netstat_only_exact_loopback() {
