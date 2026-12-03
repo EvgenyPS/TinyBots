@@ -67,7 +67,7 @@ test('short уходит не позже 300 мс, full около секунд�
   try {
     const mark = await watchLeave(page)
     await openLoading(page, server.port)
-    await seekIntro(page)
+    // Без промотки: ready в середине интро, short всё равно уходит не позже 300 мс.
     const shortEnd = await ready(page, 'short', false)
     const shortMs = shortEnd - mark.start
     expect(mark.mode).toBe('short')
