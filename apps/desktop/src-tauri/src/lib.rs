@@ -22,7 +22,7 @@ const WAIT_LIMIT: Duration = Duration::from_secs(15);
 const HANDOFF_WATCHDOG_FULL: Duration = Duration::from_millis(2500);
 const HANDOFF_WATCHDOG_SHORT: Duration = Duration::from_millis(1000);
 const FAIL_FADE: Duration = Duration::from_millis(300);
-const INTRO_MIN: Duration = Duration::from_millis(3800);
+const INTRO_MIN: Duration = Duration::from_millis(5000);
 /// Одна строка в каталоге данных: версия, которую уже показали на пульте.
 const LAST_SHOWN: &str = "last-shown-version";
 /// Сторож и повторный ready не должны открыть пульт дважды.
@@ -168,7 +168,7 @@ fn note_failure(app: &tauri::AppHandle, token: &str, reason: &str, log_path: &st
 
 fn navigate(app: &tauri::AppHandle, page: &str) {
     let target = app_page(page);
-    let console = page == "index.html";
+    let console = page == "index.html" || page == "setup.html";
     let app = app.clone();
     let _ = app.clone().run_on_main_thread(move || {
         if app.try_state::<Sidecar>().is_some_and(|state| state.stop.load(Ordering::SeqCst)) {
@@ -179,11 +179,7 @@ fn navigate(app: &tauri::AppHandle, page: &str) {
         };
         // location.replace страницы мог уже сменить адрес, пока колбэк ждал главный поток.
         if console {
-            if window
-                .url()
-                .ok()
-                .is_some_and(|url| console_path(url.path()))
-            {
+            if window.url().ok().is_some_and(|url| landed_path(url.path())) {
                 return;
             }
         }
@@ -198,10 +194,25 @@ fn console_path(path: &str) -> bool {
     path == "/index.html" || path == "index.html" || path.ends_with("/index.html")
 }
 
-/// На пульт заходим один раз. Уже открытый index.html переход не заказывает
-/// и флаг не занимает. Иначе compare_exchange пропускает ровно один вызов.
+/// Каркас мастера — файл setup.html: у Tauri нет маршрута без расширения.
+fn setup_path(path: &str) -> bool {
+    let path = path.split(['?', '#']).next().unwrap_or(path);
+    path == "/setup.html"
+        || path == "setup.html"
+        || path.ends_with("/setup.html")
+        || path == "/setup"
+        || path == "setup"
+        || path.ends_with("/setup")
+}
+
+fn landed_path(path: &str) -> bool {
+    console_path(path) || setup_path(path)
+}
+
+/// На пульт или в мастер заходим один раз. Уже открытая страница переход не
+/// заказывает и флаг не занимает. Иначе compare_exchange пропускает ровно один вызов.
 fn should_open_console(path: &str, claimed: &AtomicBool) -> bool {
-    if console_path(path) {
+    if landed_path(path) {
         return false;
     }
     claimed
@@ -251,6 +262,45 @@ fn remember_shown(app: &tauri::AppHandle) {
     let _ = write_shown_atomic(&dir, &app.package_info().version.to_string());
 }
 
+/// Нет своего config.yaml или файл из пробелов — мастер. Так же решает сервер.
+/// Ошибка чтения существующего файла — не пустой конфиг, открываем пульт.
+fn dest_from_config(found: bool, text: Option<&str>) -> &'static str {
+    if !found {
+        return "wizard";
+    }
+    match text {
+        Some(body) if body.trim().is_empty() => "wizard",
+        _ => "rail",
+    }
+}
+
+fn launch_dest(dir: &std::path::Path) -> &'static str {
+    let file = dir.join("config.yaml");
+    match std::fs::read_to_string(&file) {
+        Ok(text) => dest_from_config(true, Some(&text)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => dest_from_config(false, None),
+        Err(_) => dest_from_config(true, None),
+    }
+}
+
+/// Четыре константы. В страницу не попадает ничего, кроме handoff, dest и state.
+fn handoff_eval(mode: &str, dest: &str) -> &'static str {
+    match (mode, dest) {
+        ("full", "wizard") => "document.documentElement.dataset.handoff=\"full\";document.documentElement.dataset.dest=\"wizard\";document.documentElement.dataset.state=\"ready\"",
+        ("full", _) => "document.documentElement.dataset.handoff=\"full\";document.documentElement.dataset.dest=\"rail\";document.documentElement.dataset.state=\"ready\"",
+        (_, "wizard") => "document.documentElement.dataset.handoff=\"short\";document.documentElement.dataset.dest=\"wizard\";document.documentElement.dataset.state=\"ready\"",
+        _ => "document.documentElement.dataset.handoff=\"short\";document.documentElement.dataset.dest=\"rail\";document.documentElement.dataset.state=\"ready\"",
+    }
+}
+
+fn handoff_page(dest: &str) -> &'static str {
+    if dest == "wizard" {
+        "setup.html"
+    } else {
+        "index.html"
+    }
+}
+
 /// Ждём, пока окно загрузки реально открыто: часы ставятся после `open_window`.
 fn wait_boot_clock(app: &tauri::AppHandle) -> Option<Instant> {
     loop {
@@ -267,25 +317,24 @@ fn wait_boot_clock(app: &tauri::AppHandle) -> Option<Instant> {
     }
 }
 
-/// Режим решаем до паузы. full ждёт 3,8 с с момента, когда окно уже видно.
+/// Режим решаем до паузы. full ждёт 5 с с момента, когда окно уже видно.
 /// short сигналит ready сразу: повторный запуск не дольше 0,3 с после готовности.
-/// Версию пишем только если окно есть. Сторож открывает пульт не больше одного раза.
+/// Куда сажать знак — по своему config.yaml в каталоге данных, до eval.
+/// Версию пишем только если окно есть. Сторож открывает страницу не больше одного раза.
 fn leave_ready(app: &tauri::AppHandle) {
     let Some(opened) = wait_boot_clock(app) else {
         return;
     };
     let mode = handoff_mode(app);
+    let dest = launch_dest(&user_data_dir(app));
     if mode != "short" {
         let rest = INTRO_MIN.saturating_sub(opened.elapsed());
         if !rest.is_zero() {
             std::thread::sleep(rest);
         }
     }
-    // handoff раньше state: наблюдатель читает уже выставленный режим.
-    let js = match mode {
-        "full" => "document.documentElement.dataset.handoff=\"full\";document.documentElement.dataset.state=\"ready\"",
-        _ => "document.documentElement.dataset.handoff=\"short\";document.documentElement.dataset.state=\"ready\"",
-    };
+    // handoff и dest раньше state: наблюдатель читает уже выставленные константы.
+    let js = handoff_eval(mode, dest);
     let had_window = app.get_webview_window("main").is_some();
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.eval(js);
@@ -301,10 +350,10 @@ fn leave_ready(app: &tauri::AppHandle) {
         .map(|url| url.path().to_string())
         .unwrap_or_default();
     let still_loading = path.ends_with("/loading.html");
-    // Таймаут 15 с уже мог открыть ошибку, не гася sidecar. Готовность всё равно ведёт на пульт.
+    // Таймаут 15 с уже мог открыть ошибку, не гася sidecar. Готовность всё равно ведёт на страницу назначения.
     let timeout_page = path.ends_with("/server-failed.html");
     if (still_loading || timeout_page) && should_open_console(&path, &CONSOLE_CLAIMED) {
-        navigate(app, "index.html");
+        navigate(app, handoff_page(dest));
     }
     // Окно могло появиться уже после eval: версию пишем, только если пульт есть чему показать.
     let showed = had_window || app.get_webview_window("main").is_some();
@@ -545,7 +594,7 @@ fn boot(app: &tauri::AppHandle) -> tauri::Result<()> {
         }
         return Err(error);
     }
-    // Часы после окна: 3,8 с считаются от видимой загрузки, не от старта потока.
+    // Часы после окна: 5 с считаются от видимой загрузки, не от старта потока.
     app.manage(BootClock {
         opened: Instant::now(),
     });
@@ -637,8 +686,8 @@ pub fn run() {
 mod tests {
     use super::spawn::listening_pid;
     use super::{
-        mode_from_seen, should_open_console, write_shown_atomic, HANDOFF_WATCHDOG_FULL,
-        HANDOFF_WATCHDOG_SHORT, INTRO_MIN, LAST_SHOWN,
+        dest_from_config, handoff_eval, mode_from_seen, should_open_console, write_shown_atomic,
+        HANDOFF_WATCHDOG_FULL, HANDOFF_WATCHDOG_SHORT, INTRO_MIN, LAST_SHOWN,
     };
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
@@ -657,7 +706,7 @@ mod tests {
     fn handoff_watchdog_and_intro_min() {
         assert_eq!(HANDOFF_WATCHDOG_SHORT, Duration::from_millis(1000));
         assert_eq!(HANDOFF_WATCHDOG_FULL, Duration::from_millis(2500));
-        assert_eq!(INTRO_MIN, Duration::from_millis(3800));
+        assert_eq!(INTRO_MIN, Duration::from_millis(5000));
         assert_eq!(LAST_SHOWN, "last-shown-version");
     }
 
@@ -671,9 +720,33 @@ mod tests {
         let during_replace = AtomicBool::new(false);
         assert!(!should_open_console("/index.html", &during_replace));
         assert!(!should_open_console("/app/index.html", &during_replace));
+        assert!(!should_open_console("/setup.html", &during_replace));
+        assert!(!should_open_console("/setup.html?step=project", &during_replace));
+        assert!(!should_open_console("/setup", &during_replace));
         assert!(!during_replace.load(Ordering::SeqCst));
         assert!(should_open_console("/loading.html", &during_replace));
         assert!(!should_open_console("/loading.html", &during_replace));
+    }
+
+    #[test]
+    fn wizard_when_config_missing_or_blank() {
+        assert_eq!(dest_from_config(false, None), "wizard");
+        assert_eq!(dest_from_config(true, Some("")), "wizard");
+        assert_eq!(dest_from_config(true, Some(" \n\t")), "wizard");
+        assert_eq!(dest_from_config(true, Some("schema_version: 1\n")), "rail");
+        assert_eq!(dest_from_config(true, None), "rail");
+    }
+
+    #[test]
+    fn handoff_eval_sets_dest_before_state() {
+        let full_wizard = handoff_eval("full", "wizard");
+        assert!(full_wizard.find("dataset.handoff").unwrap() < full_wizard.find("dataset.dest").unwrap());
+        assert!(full_wizard.find("dataset.dest").unwrap() < full_wizard.find("dataset.state").unwrap());
+        assert!(full_wizard.contains("dataset.dest=\"wizard\""));
+        assert!(handoff_eval("short", "rail").contains("dataset.dest=\"rail\""));
+        assert!(handoff_eval("short", "wizard").contains("dataset.handoff=\"short\""));
+        assert_eq!(super::handoff_page("wizard"), "setup.html");
+        assert_eq!(super::handoff_page("rail"), "index.html");
     }
 
     #[test]

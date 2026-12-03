@@ -15,7 +15,7 @@ export function CardHeader({ className, ...props }: HTMLAttributes<HTMLDivElemen
 }
 
 export const CardTitle = forwardRef<HTMLHeadingElement, HTMLAttributes<HTMLHeadingElement>>(function CardTitle({ className, ...props }, ref) {
-  return <h2 ref={ref} className={cn('text-xl font-bold tracking-tight', className)} {...props} />
+  return <h2 ref={ref} className={cn('text-2xl leading-[1.2] font-bold tracking-[-0.01em]', className)} {...props} />
 })
 
 export function CardDescription({ className, ...props }: HTMLAttributes<HTMLParagraphElement>) {
@@ -23,7 +23,7 @@ export function CardDescription({ className, ...props }: HTMLAttributes<HTMLPara
 }
 
 export function CardContent({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('flex flex-1 flex-col gap-3.5 overflow-auto px-7 py-4', className)} {...props} />
+  return <div className={cn('flex min-h-0 flex-1 flex-col gap-3.5 overflow-hidden px-7 py-4', className)} {...props} />
 }
 
 export function CardFooter({ className, ...props }: HTMLAttributes<HTMLDivElement>) {

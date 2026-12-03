@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="/favicon.ico" sizes="any">
+    <link rel="icon" href="/icon.svg" type="image/svg+xml">
+    <title>TinyBots</title>
+    <!--
+      Первый кадр мастера, до гидрации. Знак 28×28 в (28, 16) — та же точка,
+      куда садится перелёт data-dest=wizard. Рейла пульта здесь нет.
+    -->
+    <style>
+      :root { color-scheme: dark; --background: #12101c; --ink: #f4f1ff; --muted: #b7b0cc; --card: #1d1930; --rail: #191528; }
+      html[data-theme="light"] { color-scheme: light; --background: #f6f5fb; --ink: #1a1430; --muted: #5e5778; --card: #ffffff; --rail: #faf9fd; }
+      html, body, #root { height: 100%; margin: 0; background: var(--background); color: var(--ink); overflow: hidden; }
+      .boot {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        font-family: Manrope, Inter, "IBM Plex Sans", sans-serif;
+      }
+      .boot-head {
+        height: 60px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 0 28px;
+        font-size: 14px;
+      }
+      .boot-head img { width: 28px; height: 28px; display: block; }
+      .boot-sub { color: var(--muted); font-weight: 500; }
+      .boot-shell {
+        height: calc(100vh - 84px);
+        margin: 0 24px 24px;
+        display: grid;
+        grid-template-columns: 252px minmax(0, 1fr);
+        background: var(--card);
+        border-radius: 16px;
+        overflow: hidden;
+      }
+      .boot-rail { background: var(--rail); }
+      .boot-main { padding: 36px; }
+      .bone { height: 14px; border-radius: 99px; background: rgba(163, 156, 192, .35); margin-bottom: 12px; }
+      .bone.short { width: 42%; }
+      .block { height: 120px; border-radius: 16px; background: rgba(163, 156, 192, .18); }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div class="boot">
+        <header class="boot-head">
+          <img src="/icon.svg" alt="" width="28" height="28">
+          <b>TinyBots</b>
+          <span aria-hidden="true">|</span>
+          <span class="boot-sub">Настройка</span>
+        </header>
+        <div class="boot-shell">
+          <aside class="boot-rail"></aside>
+          <div class="boot-main">
+            <div class="bone short"></div>
+            <div class="bone"></div>
+            <div class="block"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

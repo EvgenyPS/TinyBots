@@ -530,6 +530,12 @@ export function createApp(options?: AppOptions): Hono<{ Bindings: HttpBindings }
 
   app.get('*', async (c) => {
     const pathname = new URL(c.req.url).pathname
+    if (pathname === '/setup' || pathname === '/setup/') {
+      const setupFile = path.join(webDist, 'setup.html')
+      if (existsSync(setupFile)) {
+        return c.html(await readFile(setupFile, 'utf8'))
+      }
+    }
     if (pathname.includes('.') && pathname !== '/index.html') {
       return c.text('не найдено', 404)
     }

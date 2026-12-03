@@ -1,7 +1,7 @@
 /**
  * FILE: apps/web/src/components/ui/switch.tsx
  * НАЗНАЧЕНИЕ: переключатель. Под капотом checkbox: e2e вызывает .check() на bot-api.
- * Дорожка 32×18 и бегунок — как в макете.
+ * Дорожка 40×24, бегунок справа от подписи — как в wizard-v2.
  */
 
 import type { InputHTMLAttributes, ReactNode } from 'react'
@@ -22,11 +22,11 @@ export function Switch({
       !flat && (compact ? 'items-center bg-muted/50 px-3.5 py-2.5' : 'items-start p-3.5'),
       className,
     )}>
-      <input type="checkbox" className="wz-switch" {...props} />
-      <span className="min-w-0">
+      <span className="min-w-0 flex-1">
         <b className="block text-sm font-semibold">{label}</b>
         {hint ? <span className="mt-0.5 block text-[13px] font-normal text-muted-foreground">{hint}</span> : null}
       </span>
+      <input type="checkbox" className="wz-switch" {...props} />
     </label>
   )
 }

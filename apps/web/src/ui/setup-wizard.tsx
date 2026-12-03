@@ -3,14 +3,15 @@
  * НАЗНАЧЕНИЕ: мастер v2. Пять шагов, необязательный первый проект и финал.
  * ВХОД: GET /api/setup. ВЫХОД: POST /api/setup или POST /api/setup/project.
  * Пульт открывается кнопкой «Открыть пульт», сам переход не происходит.
- * Узкий экран прячет степпер. Enter идёт на основную кнопку, кроме ящика и поля ключа.
+ * Узкий экран (< 720 px) сжимает рейл в полосу точек. Enter идёт на основную кнопку, кроме ящика и поля ключа.
  */
 
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import {
   ArrowPathIcon,
   CheckIcon,
   ChevronLeftIcon,
+  ChevronRightIcon,
   ClockIcon,
   ExclamationTriangleIcon,
   FolderIcon,
@@ -74,18 +75,57 @@ import {
 } from './setup-model'
 
 const VIEWS: Record<string, { title: string; hint: string; heading: string; desc: string }> = {
-  hello: { title: 'Знакомство', hint: 'Имя и мерж', heading: 'Знакомство', desc: 'Одно поле и переключатель. Здесь же видно, есть ли уже config.yaml.' },
-  keys: { title: 'Ключи', hint: 'Один на провайдера', heading: 'Ключи провайдеров', desc: 'Отметьте, какими моделями будете пользоваться, и вставьте ключ. Можно без ключей — тогда боты работают в Grok Bot.' },
-  team: { title: 'Команда', hint: 'Карточки ботов', heading: 'Команда', desc: 'Кто будет работать. Правка открывается в ящике, ключ у бота не спрашиваем.' },
-  first_project: { title: 'Первый проект', hint: 'Можно позже', heading: 'Подготовим первый проект?', desc: 'Папка с файлами, доступ ботов к ней и общий чат. Можно сейчас, а можно потом из пульта — команда уже будет готова.' },
-  project: { title: 'Название и папка', hint: 'Где работаем', heading: 'Название и папка', desc: 'Один вопрос: где работаем. Путь проверяется сам, кнопка тоже остаётся.' },
-  access: { title: 'Доступ', hint: 'Что боту можно', heading: 'Доступ к папке', desc: 'Что бот может делать с файлами. Меняется потом в настройках бота.' },
-  chat: { title: 'Чат проекта', hint: 'Кто в чате', heading: 'Чат проекта', desc: 'Один чат: кто в нём и два правила. Экономия и доставка — на сводке.' },
-  review: { title: 'Сводка', hint: 'Перед записью', heading: 'Сводка', desc: 'Проверьте команду, ключи и проект. В файл пишутся имена переменных, не ключи.' },
+  hello: { title: 'Знакомство', hint: 'Как к вам обращаться', heading: 'Привет! Соберём команду', desc: 'Пара вопросов — и боты готовы к работе. Всё можно поменять потом в настройках.' },
+  keys: { title: 'Ключи', hint: 'Провайдеры моделей', heading: 'Ключи провайдеров', desc: 'Отметьте, какими моделями будете пользоваться, и вставьте ключ. Можно без ключей — тогда боты работают в Grok Bot.' },
+  team: { title: 'Команда', hint: 'Боты и их роли', heading: 'Кто в команде', desc: 'Добавьте ботов. Начните с готовой роли — инструкции подставятся, а модель возьмём у провайдера с ключом.' },
+  first_project: { title: 'Первый проект', hint: 'Настроить или пропустить', heading: 'Подготовим первый проект?', desc: 'Папка с файлами, доступ ботов к ней и общий чат. Можно сейчас, а можно потом из пульта — команда уже будет готова.' },
+  project: { title: 'Название и папка', hint: '', heading: 'Где работаем', desc: 'Назовите проект и укажите папку с файлами. Папку проверим сами.' },
+  access: { title: 'Доступ к папке', hint: '', heading: 'Что можно ботам в папке', desc: 'Только для ботов со своим API. Доступ относится к этому проекту и меняется потом в его настройках.' },
+  chat: { title: 'Чат проекта', hint: '', heading: 'Чат проекта', desc: 'Здесь вы и боты договариваетесь по проекту. Можно оставить как есть.' },
+  review: { title: 'Сводка', hint: 'Проверить и собрать', heading: 'Всё верно?', desc: 'Проверьте и соберите команду. Любой пункт можно поправить.' },
 }
 
 const MAIN = ['hello', 'keys', 'team', 'first_project', 'review']
 const GROUP = new Set(['project', 'access', 'chat'])
+
+const BEFORE = ['hello', 'keys', 'team']
+const GROUP_ORDER = ['first_project', 'project', 'access', 'chat']
+
+function stepNumber(id: string): number | null {
+  if (id === 'hello') return 1
+  if (id === 'keys') return 2
+  if (id === 'team') return 3
+  if (id === 'first_project') return 4
+  if (id === 'review') return 5
+  return null
+}
+
+/** Как в прототипе: на первом шаге пять пунктов и ceil(5 × 0,5) = 3 минуты. */
+function minutesLeft(stepId: string, form: Form): number {
+  const subs = form.firstProject === 'setup' ? ['project', ...(hasApiBot(form) ? ['access'] : []), 'chat'] : []
+  const order = ['hello', 'keys', 'team', 'first_project', ...subs, 'review']
+  const at = order.indexOf(stepId)
+  const remain = order.length - (at >= 0 ? at : 0)
+  return Math.max(1, Math.ceil(remain * 0.5))
+}
+
+/** Кнопка «Открыть демо» — только если цель и есть демо-набор, не «файла ещё нет». */
+function projectKicker(id: string, form: Form): string | null {
+  const order = ['project', ...(hasApiBot(form) ? ['access'] : []), 'chat']
+  const at = order.indexOf(id)
+  if (at < 0) return null
+  return `Подготовка первого проекта · необязательно · ${at + 1} из ${order.length}`
+}
+
+function groupClass(stepId: string | undefined, first: Form['firstProject']): string {
+  const inside = stepId === 'first_project' || GROUP.has(stepId ?? '')
+  return `wz-rail-group${inside ? ' is-on' : ''}${first === 'skip' ? ' is-skipped' : ''}`
+}
+
+function demoBuild(info: SetupInfo): boolean {
+  const target = info.target.split('\\').join('/')
+  return target === 'demo' || target.startsWith('demo/') || target === 'config.example.yaml'
+}
 
 function mainNumber(id: string): number {
   if (GROUP.has(id)) {
@@ -93,6 +133,17 @@ function mainNumber(id: string): number {
   }
   const at = MAIN.indexOf(id)
   return at >= 0 ? at + 1 : 1
+}
+
+function storedTheme(): 'light' | 'dark' {
+  try {
+    const saved = localStorage.getItem('tb-wizard-theme')
+    if (saved === 'light' || saved === 'dark') return saved
+  } catch {
+    // Хранилища нет — ниже тема системы.
+  }
+  if (typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches) return 'dark'
+  return 'light'
 }
 
 function toolsLabel(level: BotForm['projectTools']): string {
@@ -116,15 +167,29 @@ export function SetupWizard() {
   const [enabled, setEnabled] = useState<Record<KeyId, boolean>>({ deepseek: true, qwen: false, xai: false, other: false })
   const [keyStatus, setKeyStatus] = useState<Record<KeyId, KeyState>>({ deepseek: 'idle', qwen: 'idle', xai: 'idle', other: 'idle' })
   const [catalog, setCatalog] = useState<Partial<Record<KeyId, ModelCatalog>>>({})
-  const [theme, setTheme] = useState<'light' | 'dark'>('light')
+  const [theme, setTheme] = useState<'light' | 'dark'>(storedTheme)
   const [layer, setLayer] = useState<HTMLDivElement | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const heading = useRef<HTMLHeadingElement>(null)
+  const railNav = useRef<HTMLElement>(null)
+  const [railFill, setRailFill] = useState(0)
   const lastSheet = useRef(0)
   const probeGen = useRef(0)
   const seen = useRef(new Set<string>())
 
   useEffect(() => followPointer(document), [])
+
+  useLayoutEffect(() => {
+    const root = railNav.current
+    if (!root) return
+    const line = root.querySelector('.wz-rail-line')
+    const dot = root.querySelector('[aria-current="step"] .wz-dot')
+    if (!(line instanceof HTMLElement) || !(dot instanceof HTMLElement)) return
+    const lr = line.getBoundingClientRect()
+    const tr = dot.getBoundingClientRect()
+    const next = lr.height ? Math.min(1, Math.max(0, (tr.top + tr.height / 2 - lr.top) / lr.height)) : 0
+    setRailFill(next)
+  }, [index, phase, info, form.firstProject, form.bots])
 
   useEffect(() => {
     const saved = localStorage.getItem('tb-wizard-theme')
@@ -471,10 +536,16 @@ export function SetupWizard() {
   const live = phase === 'final' ? 'Команда собрана' : step ? `Шаг ${mainNumber(step.id)} из 5: ${view?.heading}` : ''
   const railSteps = info?.steps.filter((item) => !projectOnly || item.id === 'project' || item.id === 'access' || item.id === 'chat' || item.id === 'review') ?? []
 
-  function railState(id: string): 'done' | 'on' | 'todo' | 'skip' {
+    function railState(id: string): 'done' | 'on' | 'todo' | 'skip' {
     if (step?.id === id) return 'on'
-    if (skipped && GROUP.has(id)) return 'skip'
-    if (id === 'access' && !hasApiBot(form)) return 'skip'
+    const sub = GROUP.has(id)
+    const teamKnown = seen.current.has('team') || (info ? info.steps.findIndex((item) => item.id === 'team') < index : false)
+    if (sub && form.firstProject !== 'setup') return 'skip'
+    if (id === 'access' && form.firstProject === 'setup' && teamKnown && !hasApiBot(form)) return 'skip'
+    if (skipped && id === 'first_project') {
+      const at = info?.steps.findIndex((item) => item.id === id) ?? -1
+      if (at >= 0 && at < index) return 'done'
+    }
     if (seen.current.has(id) && info) {
       const at = info.steps.findIndex((item) => item.id === id)
       if (at >= 0 && at < index) return 'done'
@@ -486,6 +557,19 @@ export function SetupWizard() {
     return 'todo'
   }
 
+  function railHint(id: string): string | undefined {
+    if (GROUP.has(id)) {
+      if (form.firstProject === 'skip') return 'пропущено — позже из пульта'
+      if (form.firstProject !== 'setup') return 'после выбора выше'
+      if (id === 'access' && !hasApiBot(form) && (seen.current.has('team') || index > 2)) return 'не нужен'
+      return undefined
+    }
+    if (id === 'first_project' && form.firstProject === 'skip') return 'пропущено — позже из пульта'
+    if (id === 'first_project' && form.firstProject === 'setup') return 'настраиваем'
+    const hint = VIEWS[id]?.hint
+    return hint ? hint : undefined
+  }
+
   return (
     <TooltipProvider>
       <div className={theme === 'dark' ? 'tb-wizard dark' : 'tb-wizard'} onKeyDown={onWizardKey}>
@@ -493,7 +577,7 @@ export function SetupWizard() {
           <div className="flex items-center gap-2.5 text-sm">
             <img src="/icon.svg" alt="" width={28} height={28} className="size-7 shrink-0" data-testid="brand-mark" />
             <b>TinyBots</b>
-            <span className="text-border">/</span>
+            <span className="text-border" aria-hidden="true">|</span>
             <h1 className="text-sm font-medium text-muted-foreground">Настройка</h1>
           </div>
           <div className="flex items-center gap-2">
@@ -508,48 +592,61 @@ export function SetupWizard() {
             <aside className="wz-rail">
               <div className="px-2 pb-3.5">
                 <span className="text-[11px] font-bold tracking-wide text-muted-foreground uppercase">Шаг {step ? mainNumber(step.id) : 1} из 5</span>
-                <p className="text-xs text-muted-foreground">≈ {Math.max(1, 5 - (step ? mainNumber(step.id) : 1))} мин до запуска</p>
+                <p className="text-xs text-muted-foreground" data-testid="setup-minutes">≈ {minutesLeft(step?.id ?? 'hello', form)} мин до запуска</p>
+                <div className="wz-dots" aria-hidden="true">
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <span key={n} className={n === (step ? mainNumber(step.id) : 1) ? 'on' : n < (step ? mainNumber(step.id) : 1) ? 'done' : undefined}>{n}</span>
+                  ))}
+                </div>
                 <p className="wz-narrow mt-1 text-sm font-semibold">{view?.title}</p>
               </div>
               {info ? (
-                <nav aria-label="Прогресс настройки">
+                <nav aria-label="Прогресс настройки" ref={railNav}>
                   <ol className="wz-steps" data-testid="setup-steps" data-steps={info.steps.length}>
-                    {railSteps.map((item) => {
-                      if (item.id === 'project') {
-                        return (
-                          <li key="group" className="my-1 rounded-xl border border-dashed border-input bg-accent/40 p-1" role="group" aria-labelledby="rail-project">
-                            <p id="rail-project" className="flex items-center gap-1 px-2 py-1 text-[11px] font-bold text-muted-foreground"><FolderIcon className="size-3" /> Подготовка первого проекта <Badge>необязательно</Badge></p>
-                            <ol className="flex flex-col">
-                              {railSteps.filter((sub) => GROUP.has(sub.id)).map((sub) => (
-                                <RailItem key={sub.id} id={sub.id} title={VIEWS[sub.id]?.title ?? sub.title} hint={sub.id === 'access' ? 'папка' : undefined} state={railState(sub.id)} optional onPick={() => { if (railState(sub.id) !== 'todo') { setReturnTo(null); goId(sub.id) } }} />
-                              ))}
-                            </ol>
-                          </li>
-                        )
-                      }
-                      if (GROUP.has(item.id)) return null
+                    <span className="wz-rail-line" aria-hidden="true"><span className="wz-rail-fill" style={{ '--p': String(railFill) } as CSSProperties} /></span>
+                    {BEFORE.map((id) => {
+                      const item = railSteps.find((row) => row.id === id)
+                      if (!item) return null
                       return (
-                        <RailItem key={item.id} id={item.id} title={VIEWS[item.id]?.title ?? item.title} hint={VIEWS[item.id]?.hint} state={railState(item.id)} onPick={() => { if (railState(item.id) !== 'todo') { setReturnTo(null); goId(item.id) } }} />
+                        <RailItem key={id} id={id} num={stepNumber(id)} title={VIEWS[id]?.title ?? item.title} hint={railHint(id)} state={railState(id)} onPick={() => { setReturnTo(null); goId(id) }} />
                       )
                     })}
+                    {GROUP_ORDER.some((id) => railSteps.some((row) => row.id === id)) ? (
+                      <li key="group" className={groupClass(step?.id, form.firstProject)} role="group" aria-labelledby="rail-project">
+                        <p id="rail-project" className="wz-grp"><FolderIcon className="size-3" /> <span>Подготовка первого проекта</span> <em>необязательно</em></p>
+                        <ol className="wz-steps-in">
+                          {GROUP_ORDER.map((id) => {
+                            const item = railSteps.find((row) => row.id === id)
+                            if (!item) return null
+                            const sub = id !== 'first_project'
+                            return (
+                              <RailItem key={id} id={id} num={sub ? null : stepNumber(id)} title={VIEWS[id]?.title ?? item.title} hint={railHint(id)} state={railState(id)} sub={sub} onPick={() => { setReturnTo(null); goId(id) }} />
+                            )
+                          })}
+                        </ol>
+                      </li>
+                    ) : null}
+                    {railSteps.filter((item) => item.id === 'review').map((item) => (
+                      <RailItem key={item.id} id={item.id} num={5} title={VIEWS.review.title} hint={railHint(item.id)} state={railState(item.id)} onPick={() => { setReturnTo(null); goId(item.id) }} />
+                    ))}
                   </ol>
                 </nav>
               ) : null}
               <p className="wz-rail-foot mt-auto flex items-start gap-1.5 px-2 pt-3 text-[11.5px] text-muted-foreground"><LockClosedIcon className="mt-0.5 size-3.5" /> Ключи хранятся только в «Ключах» лаунчера. В config.yaml пишется имя переменной.</p>
             </aside>
-            <Card>
+            <Card className="h-full min-h-0">
               <Progress value={step ? (mainNumber(step.id) / 5) * 100 : 8} />
               {phase === 'final' ? (
                 <FinalScene form={form} busy={busy} skipped={skipped || projectOnly && false} projectOnly={projectOnly} missing={form.bots.filter((bot) => bot.api && !keyReady(bot.provider)).map((bot) => PROVIDER_LABEL[bot.provider] ?? bot.provider)} />
               ) : (
                 <>
                   <CardHeader>
-                    {GROUP.has(step?.id ?? '') ? <p className="mb-1 flex items-center gap-1 text-xs font-semibold text-primary"><FolderIcon className="size-3.5" /> Подготовка первого проекта · необязательно</p> : null}
+                    {projectKicker(step?.id ?? '', form) ? <p className="mb-1 flex items-center gap-1 text-xs font-semibold text-primary"><FolderIcon className="size-3.5" /> {projectKicker(step?.id ?? '', form)}</p> : null}
                     <CardTitle tabIndex={-1} ref={heading}>{view?.heading}</CardTitle>
                     <CardDescription>{view?.desc}</CardDescription>
                   </CardHeader>
-                  <CardContent>
-                    <ScrollArea className="max-h-[calc(100vh-280px)]">
+                  <CardContent className="min-h-0 overflow-hidden">
+                    <ScrollArea className="min-h-0 flex-1">
                       {loadError ? (
                         <Empty
                           title="Мастер не ответил"
@@ -571,7 +668,7 @@ export function SetupWizard() {
                           <p className="text-sm text-muted-foreground">Загружаем мастер…</p>
                         </div>
                       ) : null}
-                      {info?.demo ? <p className="mb-3"><Button variant="outline" asChild><a href="/?demo=1" data-testid="open-demo">Открыть демо</a></Button></p> : null}
+                      {info && demoBuild(info) ? <p className="mb-3"><Button variant="outline" asChild><a href="/?demo=1" data-testid="open-demo">Открыть демо</a></Button></p> : null}
                       {info && step?.id === 'hello' ? <Hello form={form} setForm={setForm} info={info} error={error} /> : null}
                       {info && step?.id === 'keys' ? (
                         <KeysStep
@@ -612,7 +709,7 @@ export function SetupWizard() {
                           }}
                         />
                       ) : null}
-                      {info && step?.id === 'first_project' ? <Fork picked={form.firstProject} onSetup={() => goNext('project')} onSkip={() => goNext('review')} /> : null}
+                      {info && step?.id === 'first_project' ? <Fork picked={form.firstProject} api={hasApiBot(form)} onSetup={() => goNext('project')} onSkip={() => goNext('review')} /> : null}
                       {info && step?.id === 'project' ? (
                         <ProjectStep form={form} setForm={setForm} probe={probe} busy={busy} onCheck={() => void checkSource()} />
                       ) : null}
@@ -641,7 +738,7 @@ export function SetupWizard() {
                       {step?.id === 'review' ? (
                         <Button data-testid="setup-save" disabled={saveBlocked} onClick={() => void save()}><RocketLaunchIcon className="size-4" /> Собрать команду</Button>
                       ) : (
-                        <Button data-testid="setup-next" disabled={teamBlocked || projectBlocked} aria-disabled={teamBlocked || projectBlocked} onClick={() => goNext(step?.id === 'first_project' ? 'project' : undefined)}>{primaryLabel}</Button>
+                        <Button data-testid="setup-next" disabled={teamBlocked || projectBlocked} aria-disabled={teamBlocked || projectBlocked} onClick={() => goNext(step?.id === 'first_project' ? 'project' : undefined)}>{primaryLabel}<ChevronRightIcon className="size-4" /></Button>
                       )}
                     </div>
                   </CardFooter>
@@ -658,17 +755,23 @@ export function SetupWizard() {
   )
 }
 
-function RailItem({ id, title, hint, state, optional, onPick }: { id: string; title: string; hint?: string; state: 'done' | 'on' | 'todo' | 'skip'; optional?: boolean; onPick: () => void }) {
-  const disabled = state === 'todo'
+function RailItem({ id, title, hint, state, sub, num, onPick }: { id: string; title: string; hint?: string; state: 'done' | 'on' | 'todo' | 'skip'; sub?: boolean; num: number | null; onPick: () => void }) {
+  const disabled = state === 'todo' || state === 'skip'
+  const mark = state === 'done'
+    ? <CheckIcon className={sub ? 'size-2.5' : 'size-3.5'} />
+    : state === 'skip'
+      ? (sub ? null : '–')
+      : num
   return (
-    <li data-testid="setup-step" data-step={id} aria-current={state === 'on' ? 'step' : undefined} className={optional ? 'pl-2' : undefined}>
-      <button type="button" className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left disabled:cursor-default" disabled={disabled} onClick={onPick}>
-        <span className={state === 'done' ? 'grid size-6 place-items-center rounded-full bg-primary text-primary-foreground' : state === 'on' ? 'grid size-6 place-items-center rounded-full border-2 border-primary text-xs font-bold text-primary' : state === 'skip' ? 'grid size-6 place-items-center rounded-full border border-dashed border-input text-[10px] text-muted-foreground' : 'grid size-6 place-items-center rounded-full border border-input bg-card text-xs font-bold text-muted-foreground'}>
-          {state === 'done' ? <CheckIcon className="size-3.5" /> : state === 'skip' ? '' : null}
+    <li data-testid="setup-step" data-step={id} aria-current={state === 'on' ? 'step' : undefined} className={`wz-step wz-step-${state}${sub ? ' wz-step-sub' : ''}`}>
+      <button type="button" className="wz-step-b" disabled={disabled} onClick={onPick}>
+        <span className="wz-dot">
+          {state === 'on' ? <span className="wz-dot-ring" /> : null}
+          {mark}
         </span>
-        <span className="flex flex-col">
-          <b className={state === 'todo' || state === 'skip' ? 'text-[13px] font-medium text-muted-foreground' : 'text-[13px] font-semibold'}>{title}</b>
-          {state === 'skip' ? <small className="text-[11px] text-muted-foreground">{id === 'access' && hint ? 'не нужен' : 'пропущено — позже из пульта'}</small> : hint ? <small className="text-[11.5px] text-muted-foreground">{hint}</small> : null}
+        <span className="flex min-w-0 flex-col">
+          <b>{title}</b>
+          {hint ? <small>{hint}</small> : null}
         </span>
       </button>
     </li>
@@ -679,35 +782,53 @@ function Hello({ form, setForm, info, error }: { form: Form; setForm: (form: For
   const invalid = error === 'Напишите имя — так боты будут к вам обращаться'
   return (
     <div className="flex flex-col gap-3.5">
-      <div className="rounded-2xl border border-border bg-card p-4">
-        <h3 className="text-base font-semibold">Лаунчер ботов на вашем компьютере</h3>
-        <p className="mt-1 text-[13px] text-muted-foreground">Команда, ключи, проект и общий чат — по шагу на экран. Займёт около трёх минут.</p>
+      <div className="wz-hello">
+        <img src="/icon.svg" width={56} height={56} alt="" />
+        <div className="min-w-0 flex-1">
+          <h3>Лаунчер ботов на вашем компьютере</h3>
+          <p>Ключи, команда и, если хотите, первый проект — по шагу на экран. Займёт около трёх минут.</p>
+        </div>
+        <div className="wz-hello-team" aria-hidden="true">
+          <BotAvatar id="grape" color="violet" state="idle" size={44} />
+          <BotAvatar id="mint" color="green" state="idle" size={44} />
+          <BotAvatar id="sky" color="blue" state="idle" size={44} />
+        </div>
       </div>
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="owner-name">Как к вам обращаться</Label>
         <Input id="owner-name" data-testid="owner-name" value={form.ownerName} autoComplete="off" placeholder="Ваше имя" aria-invalid={invalid || undefined} aria-describedby={invalid ? 'owner-error' : undefined} onChange={(event) => setForm({ ...form, ownerName: event.target.value })} />
         {invalid ? <p id="owner-error" className="text-xs font-semibold text-destructive">Напишите имя — так боты будут к вам обращаться</p> : <p className="text-xs text-muted-foreground">Так боты будут обращаться к вам в чатах.</p>}
       </div>
-      <Switch data-testid="owner-confirms" checked={form.confirms} label="Ветки вливаются только после моего «мержи»" hint="Боты не мержат сами. Рекомендуем оставить включённым." onChange={(event) => setForm({ ...form, confirms: event.target.checked })} />
-      {info.required ? <Alert title="Своего конфига ещё нет">В конце создадим {safeTarget(info.target)}.</Alert> : <Alert variant="warning" title="config.yaml уже есть">Спросим в конце, на «Сводке».</Alert>}
+      <Switch className="max-w-[640px]" data-testid="owner-confirms" checked={form.confirms} label="Ветки вливаются только после моего «мержи»" hint="Боты не мержат сами. Рекомендуем оставить включённым." onChange={(event) => setForm({ ...form, confirms: event.target.checked })} />
+      {info.required ? <Alert className="max-w-[640px]" icon={<InformationCircleIcon className="size-4 text-[var(--info-foreground)]" />} title="Своего конфига ещё нет">В конце создадим {safeTarget(info.target)}. Всё можно поменять потом.</Alert> : <Alert className="max-w-[640px]" variant="warning" icon={<ExclamationTriangleIcon className="size-4" />} title="config.yaml уже есть">Мастер ничего не перезапишет без вашего согласия — спросим в конце, на «Сводке».</Alert>}
     </div>
   )
 }
 
-function Fork({ picked, onSetup, onSkip }: { picked: Form['firstProject']; onSetup: () => void; onSkip: () => void }) {
+function Fork({ picked, api, onSetup, onSkip }: { picked: Form['firstProject']; api: boolean; onSetup: () => void; onSkip: () => void }) {
+  const steps = ['Название и папка', ...(api ? ['Доступ ботов к папке'] : []), 'Чат проекта']
   return (
     <div className="flex flex-col gap-3">
       <div className="grid grid-cols-2 gap-4 max-[719px]:grid-cols-1">
         <button type="button" data-testid="first-project-setup" className={picked === 'setup' ? 'flex flex-col gap-1 rounded-2xl border-2 border-primary bg-accent/40 p-5 text-left' : 'flex flex-col gap-1 rounded-2xl border border-primary/40 bg-card p-5 text-left'} onClick={onSetup}>
+          <FolderIcon className="size-6 text-primary" />
           <b className="text-[17px]">Настроить первый проект</b>
-          <small className="text-muted-foreground">≈ 1 минута · 3 шага</small>
-          <span className="mt-2 inline-flex items-center gap-1 text-sm font-bold text-primary">Настроить ›</span>
+          <small className="text-muted-foreground">≈ 1 минута · {steps.length} шага</small>
+          <ul className="mt-2 flex list-none flex-col gap-1 p-0 text-[13px] text-muted-foreground">
+            {steps.map((item) => <li key={item} className="flex items-center gap-1.5"><CheckIcon className="size-3.5 text-primary" />{item}</li>)}
+          </ul>
+          <span className="mt-2 inline-flex items-center gap-1 text-sm font-bold text-primary">Настроить <ChevronRightIcon className="size-4" /></span>
         </button>
         <button type="button" className="flex flex-col gap-1 rounded-2xl border border-border bg-card p-5 text-left" onClick={onSkip}>
           <ClockIcon className="size-6 text-muted-foreground" />
           <b className="text-[17px]">Пропустить, сделаю позже</b>
           <small className="text-muted-foreground">Сразу к сводке</small>
-          <span className="mt-2 text-sm font-bold">К сводке ›</span>
+          <ul className="mt-2 flex list-none flex-col gap-1 p-0 text-[13px] text-muted-foreground">
+            <li className="flex items-center gap-1.5"><CheckIcon className="size-3.5" />Команда и ключи сохранятся</li>
+            <li className="flex items-center gap-1.5"><CheckIcon className="size-3.5" />Пульт откроется без проекта</li>
+            <li className="flex items-center gap-1.5"><PlusIcon className="size-3.5" />Добавить: «+» в рейле проектов</li>
+          </ul>
+          <span className="mt-2 inline-flex items-center gap-1 text-sm font-bold">К сводке <ChevronRightIcon className="size-4" /></span>
         </button>
       </div>
       <p className="flex gap-2 text-[13px] text-muted-foreground"><InformationCircleIcon className="size-4 shrink-0 text-primary" /> В пульте «+» откроет те же шаги и добавит проект в ваш config.yaml, не трогая команду и ключи.</p>

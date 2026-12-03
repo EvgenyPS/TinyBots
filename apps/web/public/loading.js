@@ -1,12 +1,13 @@
 /**
  * FILE: apps/web/public/loading.js
- * НАЗНАЧЕНИЕ: перелёт знака в логотип рейла после data-state=ready.
+ * НАЗНАЧЕНИЕ: перелёт знака после data-state=ready.
  * Сети нет, eval нет, хранилища нет. Координаты цели читаются из CSS.
+ * data-dest=wizard — шапка мастера и уход на /setup.html, иначе рейл пульта.
  * Режим full/short выбирается в момент старта: клик до старта оставляет short.
  */
 'use strict'
 
-const INTRO = 3800
+const INTRO = 5000
 const HOLD = 40    // финальный кадр перед уходом
 const SKIP = 120   // пропуск во время full: остаток сжимается до SKIP
 const FULL = {
@@ -45,8 +46,15 @@ function reduced() {
   return root.dataset.motion === 'off' || window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
+function leaveUrl() {
+  const dest = root.dataset.dest === 'wizard' ? 'wizard' : 'rail'
+  if (dest === 'wizard') return '/setup.html'
+  const next = root.dataset.next
+  return next && next.charAt(0) === '/' ? next : '/index.html'
+}
+
 function autoNext() {
-  return root.dataset.next === '/index.html'
+  return leaveUrl().charAt(0) === '/'
 }
 
 function sleep(ms) {
@@ -58,7 +66,8 @@ function frame() {
 }
 
 function done() {
-  if (location.protocol !== 'file:' && autoNext()) location.replace('/index.html')
+  if (location.protocol === 'file:' || !autoNext()) return
+  location.replace(leaveUrl())
 }
 
 function sample(u, a, b) {
@@ -95,8 +104,8 @@ function introLeft() {
   for (const an of list) {
     if (!an.animationName || an.animationName.indexOf('tb-intro') !== 0) continue
     if (typeof an.currentTime !== 'number' || !an.effect) continue
-    // Подписи на 5 и 10 с тоже называются tb-intro, но длятся 0–200 мс.
-    // Ждём только ролик знака, иначе reduced-motion сидел бы ещё 3,8 с после ready.
+    // Подписи на 7 и 12 с тоже называются tb-intro, но длятся 0–200 мс.
+    // Ждём только ролик знака, иначе reduced-motion сидел бы ещё 5 с после ready.
     const timing = an.effect.getComputedTiming()
     if (typeof timing.duration !== 'number') continue
     if (timing.duration < INTRO - 1 || timing.duration > INTRO + 1) continue
@@ -209,16 +218,17 @@ function chooseFit(mode, poses, logo) {
   return { ex: small, f: 0 }
 }
 
-function matrixOf(part, at) {
-  const cos = Math.cos(at.r)
-  const sin = Math.sin(at.r)
-  const a = at.s * cos
-  const b = at.s * sin
-  const c = -at.s * sin
-  const d = at.s * cos
-  const e = at.x - ((a * part.center[0]) + (c * part.center[1]))
-  const f = at.y - ((b * part.center[0]) + (d * part.center[1]))
-  return `matrix(${a}, ${b}, ${c}, ${d}, ${e}, ${f})`
+/**
+ * Тот же старт, что у matrix(), но WAAPI крутит угол и масштаб по отдельности.
+ * matrix() между 36 кадрами смешивает компоненты и при повороте до 24° даёт сдвиг.
+ * Первый кадр — поза getScreenCTM, кривые стартуют с нулевой скоростью.
+ */
+function transformOf(part, at) {
+  const deg = Math.round((at.r * 180000) / Math.PI) / 1000
+  const x = Math.round(at.x * 1000) / 1000
+  const y = Math.round(at.y * 1000) / 1000
+  const s = Math.round(at.s * 1000) / 1000
+  return `translate(${x}px, ${y}px) rotate(${deg}deg) scale(${s}) translate(${-part.center[0]}px, ${-part.center[1]}px)`
 }
 
 function tilePath(e) {
@@ -257,7 +267,7 @@ function flyPart(part, pose, cfg, ex, f, logo, paper) {
   for (let i = 0; i < 36; i += 1) {
     const e = ease(cfg.ease, i / 35)
     const at = poseAt(part, pose, cfg, e, ex, f, logo)
-    frames.push({ transform: matrixOf(part, at), offset: i / 35 })
+    frames.push({ transform: transformOf(part, at), offset: i / 35 })
   }
   track(node.animate(frames, {
     delay: cfg.delay,
@@ -431,7 +441,7 @@ async function handoff() {
   if (started || failed || !autoNext()) return
   started = true
   // short не доигрывает интро: от ready до ухода должно остаться не больше 300 мс.
-  // full по-прежнему ждёт остаток 3,8 с, и режим перечитываем уже после паузы.
+  // full ждёт остаток 5 с, и режим перечитываем уже после паузы. Перелёт не растягиваем.
   if (modeOf(root, 'handoff') !== 'short') {
     const left = introLeft()
     if (left > 0) await sleep(left)

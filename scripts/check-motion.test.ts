@@ -46,6 +46,7 @@ test('интро tb-intro только в loading.html и без infinite', () =
 })
 
 const handoffOk = `
+const INTRO = 5000
 const HOLD = 40
 const SKIP = 120
 const FULL = {
@@ -61,6 +62,7 @@ const SHORT = {
   yel: { delay: 30, dur: 170 },
 }
 function skip(an, left) { an.updatePlaybackRate(left / SKIP) }
+const dest = root.dataset.dest === 'wizard' ? 'wizard' : 'rail'
 node.animate([{ transform: 'none', opacity: 1, offset: 0 }, { d: 'path("M0 0")', offset: 1 }], { duration: 195, fill: 'both', easing: 'linear' })
 `
 

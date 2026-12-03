@@ -1,6 +1,6 @@
 [package]
 name = "tinybots-log"
-version = "0.3.8"
+version = "0.3.9"
 edition = "2021"
 publish = false
 description = "Журнал запуска окна TinyBots без токена сессии"

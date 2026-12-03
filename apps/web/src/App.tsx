@@ -20,14 +20,19 @@ function isRequired(value: unknown): boolean {
   return (value as { required?: unknown }).required === true
 }
 
+function isWizardPath(path: string): boolean {
+  return path === '/setup' || path === '/setup.html'
+}
+
 export function App() {
   const path = window.location.pathname.replace(/\/+$/, '') || '/'
+  const wizardPath = isWizardPath(path)
   const demo = new URLSearchParams(window.location.search).get('demo') === '1'
-  const [gate, setGate] = useState<Gate>(path === '/setup' ? 'wizard' : 'pending')
+  const [gate, setGate] = useState<Gate>(wizardPath ? 'wizard' : 'pending')
 
   useEffect(() => {
-    if (path === '/setup' || demo) {
-      setGate(path === '/setup' ? 'wizard' : 'dash')
+    if (wizardPath || demo) {
+      setGate(wizardPath ? 'wizard' : 'dash')
       return
     }
     let cancelled = false
@@ -47,7 +52,7 @@ export function App() {
     return () => {
       cancelled = true
     }
-  }, [path, demo])
+  }, [wizardPath, demo])
 
   if (gate === 'pending') {
     return <main className="setup" data-testid="loading">Загрузка</main>
