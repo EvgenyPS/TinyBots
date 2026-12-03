@@ -25,6 +25,8 @@ const FAIL_FADE: Duration = Duration::from_millis(300);
 const INTRO_MIN: Duration = Duration::from_millis(3800);
 /// Одна строка в каталоге данных: версия, которую уже показали на пульте.
 const LAST_SHOWN: &str = "last-shown-version";
+/// Сторож и повторный ready не должны открыть пульт дважды.
+static CONSOLE_CLAIMED: AtomicBool = AtomicBool::new(false);
 
 struct BootClock {
     opened: Instant,
@@ -166,6 +168,7 @@ fn note_failure(app: &tauri::AppHandle, token: &str, reason: &str, log_path: &st
 
 fn navigate(app: &tauri::AppHandle, page: &str) {
     let target = app_page(page);
+    let console = page == "index.html";
     let app = app.clone();
     let _ = app.clone().run_on_main_thread(move || {
         if app.try_state::<Sidecar>().is_some_and(|state| state.stop.load(Ordering::SeqCst)) {
@@ -174,10 +177,36 @@ fn navigate(app: &tauri::AppHandle, page: &str) {
         let Some(window) = app.get_webview_window("main") else {
             return;
         };
+        // location.replace страницы мог уже сменить адрес, пока колбэк ждал главный поток.
+        if console {
+            if window
+                .url()
+                .ok()
+                .is_some_and(|url| console_path(url.path()))
+            {
+                return;
+            }
+        }
         if let Some(url) = target {
             let _ = window.navigate(url);
         }
     });
+}
+
+fn console_path(path: &str) -> bool {
+    let path = path.split(['?', '#']).next().unwrap_or(path);
+    path == "/index.html" || path == "index.html" || path.ends_with("/index.html")
+}
+
+/// На пульт заходим один раз. Уже открытый index.html переход не заказывает
+/// и флаг не занимает. Иначе compare_exchange пропускает ровно один вызов.
+fn should_open_console(path: &str, claimed: &AtomicBool) -> bool {
+    if console_path(path) {
+        return false;
+    }
+    claimed
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
 }
 
 /// Нет файла или другая версия — полное интро. Та же строка, с trim — короткое.
@@ -199,18 +228,27 @@ fn handoff_mode(app: &tauri::AppHandle) -> &'static str {
     mode_from_seen(seen.as_deref(), now.as_str())
 }
 
+/// Сначала пишем временный файл в том же каталоге, затем rename.
+/// Обрыв до переименования не оставляет обрезанную строку версии.
+fn write_shown_atomic(dir: &std::path::Path, version: &str) -> std::io::Result<()> {
+    let dest = dir.join(LAST_SHOWN);
+    let tmp = dir.join(format!("{LAST_SHOWN}.tmp"));
+    {
+        let mut file = std::fs::File::create(&tmp)?;
+        use std::io::Write;
+        file.write_all(version.as_bytes())?;
+        file.sync_all()?;
+    }
+    std::fs::rename(&tmp, &dest)?;
+    Ok(())
+}
+
 fn remember_shown(app: &tauri::AppHandle) {
     let Ok(dir) = app.path().app_data_dir() else {
         return;
     };
     let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(dir.join(LAST_SHOWN), app.package_info().version.to_string());
-}
-
-fn window_path_ends(app: &tauri::AppHandle, suffix: &str) -> bool {
-    app.get_webview_window("main")
-        .and_then(|window| window.url().ok())
-        .is_some_and(|url| url.path().ends_with(suffix))
+    let _ = write_shown_atomic(&dir, &app.package_info().version.to_string());
 }
 
 /// Ждём, пока окно загрузки реально открыто: часы ставятся после `open_window`.
@@ -229,18 +267,20 @@ fn wait_boot_clock(app: &tauri::AppHandle) -> Option<Instant> {
     }
 }
 
-/// Минимум 3,8 с интро с момента, когда окно уже видно, затем две константы eval.
-/// Версию пишем только если окно есть: страница сама уходит на пульт,
-/// сторож — если она всё ещё на загрузке или на экране таймаута.
+/// Режим решаем до паузы. full ждёт 3,8 с с момента, когда окно уже видно.
+/// short сигналит ready сразу: повторный запуск не дольше 0,3 с после готовности.
+/// Версию пишем только если окно есть. Сторож открывает пульт не больше одного раза.
 fn leave_ready(app: &tauri::AppHandle) {
     let Some(opened) = wait_boot_clock(app) else {
         return;
     };
-    let rest = INTRO_MIN.saturating_sub(opened.elapsed());
-    if !rest.is_zero() {
-        std::thread::sleep(rest);
-    }
     let mode = handoff_mode(app);
+    if mode != "short" {
+        let rest = INTRO_MIN.saturating_sub(opened.elapsed());
+        if !rest.is_zero() {
+            std::thread::sleep(rest);
+        }
+    }
     // handoff раньше state: наблюдатель читает уже выставленный режим.
     let js = match mode {
         "full" => "document.documentElement.dataset.handoff=\"full\";document.documentElement.dataset.state=\"ready\"",
@@ -255,10 +295,15 @@ fn leave_ready(app: &tauri::AppHandle) {
     } else {
         HANDOFF_WATCHDOG_SHORT
     });
-    let still_loading = window_path_ends(app, "/loading.html");
+    let path = app
+        .get_webview_window("main")
+        .and_then(|window| window.url().ok())
+        .map(|url| url.path().to_string())
+        .unwrap_or_default();
+    let still_loading = path.ends_with("/loading.html");
     // Таймаут 15 с уже мог открыть ошибку, не гася sidecar. Готовность всё равно ведёт на пульт.
-    let timeout_page = window_path_ends(app, "/server-failed.html");
-    if still_loading || timeout_page {
+    let timeout_page = path.ends_with("/server-failed.html");
+    if (still_loading || timeout_page) && should_open_console(&path, &CONSOLE_CLAIMED) {
         navigate(app, "index.html");
     }
     // Окно могло появиться уже после eval: версию пишем, только если пульт есть чему показать.
@@ -591,7 +636,11 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::spawn::listening_pid;
-    use super::{mode_from_seen, HANDOFF_WATCHDOG_FULL, HANDOFF_WATCHDOG_SHORT, INTRO_MIN, LAST_SHOWN};
+    use super::{
+        mode_from_seen, should_open_console, write_shown_atomic, HANDOFF_WATCHDOG_FULL,
+        HANDOFF_WATCHDOG_SHORT, INTRO_MIN, LAST_SHOWN,
+    };
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
     #[test]
@@ -610,6 +659,34 @@ mod tests {
         assert_eq!(HANDOFF_WATCHDOG_FULL, Duration::from_millis(2500));
         assert_eq!(INTRO_MIN, Duration::from_millis(3800));
         assert_eq!(LAST_SHOWN, "last-shown-version");
+    }
+
+    #[test]
+    fn console_opens_once_even_if_watchdog_races_the_page() {
+        let gate = AtomicBool::new(false);
+        assert!(should_open_console("/loading.html", &gate));
+        assert!(!should_open_console("/loading.html", &gate));
+        assert!(!should_open_console("/server-failed.html", &gate));
+
+        let during_replace = AtomicBool::new(false);
+        assert!(!should_open_console("/index.html", &during_replace));
+        assert!(!should_open_console("/app/index.html", &during_replace));
+        assert!(!during_replace.load(Ordering::SeqCst));
+        assert!(should_open_console("/loading.html", &during_replace));
+        assert!(!should_open_console("/loading.html", &during_replace));
+    }
+
+    #[test]
+    fn last_shown_version_is_renamed_into_place() {
+        let dir = std::env::temp_dir().join(format!("tinybots-shown-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        write_shown_atomic(&dir, "0.3.7").unwrap();
+        let published = dir.join(LAST_SHOWN);
+        assert_eq!(std::fs::read_to_string(&published).unwrap(), "0.3.7");
+        write_shown_atomic(&dir, "0.3.8").unwrap();
+        assert_eq!(std::fs::read_to_string(&published).unwrap(), "0.3.8");
+        assert!(!dir.join(format!("{LAST_SHOWN}.tmp")).exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -191,6 +191,7 @@ function chooseFit(mode, poses, logo) {
   for (const ex of opt.ex) {
     let ok = true
     for (const part of PARTS) {
+      if (!poses[part.key]) continue
       if (!inside(part, poses[part.key], opt.cfg[part.key], ex, 1, logo, w, h)) ok = false
     }
     if (ok) return { ex, f: 1 }
@@ -200,6 +201,7 @@ function chooseFit(mode, poses, logo) {
     const f = 1 - (step / 8)
     let ok = true
     for (const part of PARTS) {
+      if (!poses[part.key]) continue
       if (!inside(part, poses[part.key], opt.cfg[part.key], small, f, logo, w, h)) ok = false
     }
     if (ok) return { ex: small, f }
@@ -394,15 +396,28 @@ async function runFlight(mode) {
   const logo = { x: pxVar('--logo-x'), y: pxVar('--logo-y'), size: pxVar('--logo-size'), k: 0 }
   logo.k = logo.size / 256
   const poses = {}
+  let usable = 0
   for (const part of PARTS) {
     const el = document.querySelector(part.sel)
-    poses[part.key] = readPose(el, part.center[0], part.center[1])
-    if (!poses[part.key] || !(poses[part.key].s0 > 0)) return false
+    const pose = readPose(el, part.center[0], part.center[1])
+    // В середине интро плитка ещё scale 0. Такую фигуру не везём, остальные летят.
+    if (!pose || !(pose.s0 > 0)) {
+      poses[part.key] = null
+      continue
+    }
+    poses[part.key] = pose
+    usable += 1
   }
+  if (!usable) return false
   const fit = chooseFit(mode, poses, logo)
   const rub = document.querySelector('.dd-rub')
   const fly = document.querySelector('.dd-fly')
   for (const part of PARTS) {
+    if (!poses[part.key]) {
+      const hidden = fly.querySelector(part.fc)
+      if (hidden) hidden.style.visibility = 'hidden'
+      continue
+    }
     flyPart(part, poses[part.key], opt.cfg[part.key], fit.ex, fit.f, logo, opt.paper)
   }
   fadeAround(mode)
@@ -415,8 +430,12 @@ async function runFlight(mode) {
 async function handoff() {
   if (started || failed || !autoNext()) return
   started = true
-  const left = introLeft()
-  if (left > 0) await sleep(left)
+  // short не доигрывает интро: от ready до ухода должно остаться не больше 300 мс.
+  // full по-прежнему ждёт остаток 3,8 с, и режим перечитываем уже после паузы.
+  if (modeOf(root, 'handoff') !== 'short') {
+    const left = introLeft()
+    if (left > 0) await sleep(left)
+  }
   await frame()
   if (failed || root.dataset.state === 'fail') return
   if (reduced()) {

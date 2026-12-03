@@ -19,6 +19,10 @@ TinyBots — локальный пульт над ботами. Репозито
 - Знак в шапке и вкладке — «Вожак, крупный план»: `apps/web/public/icon.svg` и `favicon.ico`. Временный значок с искрами убран. `apps/desktop/icons/app.ico` не менялся. Сервер отдаёт оба файла и при `--data-dir`.
 - SEA собран как CommonJS: у Node встроенный ESM в single executable не стартует (`embedderRunCjs`). `import.meta.url` в этом бандле пустой, `createRequire` берёт `process.execPath`. На Linux модуль keyring открывается, запись в связку не проходит без DBus — та же ошибка, что у обычного `node`.
 
+## Короткий повторный запуск, 0.3.8
+
+`short` больше не ждёт 3,8 с: Rust выбирает режим до паузы и сразу ставит `ready`, `loading.js` не вызывает `introLeft()`. Сторож открывает пульт один раз (`should_open_console` + проверка URL перед `navigate`). `last-shown-version` пишется во временный файл и переименовывается. Схема `@tinybots/schema` осталась 0.3.6.
+
 ## Загрузка D, 0.3.7
 
 Интро на `loading.html` (CSS, один прогон 3,8 с) и перелёт в `loading.js`. Окно в `lib.rs`: `leave_ready` ждёт минимум 3,8 с, ставит `data-handoff` и `data-state=ready` двумя константами, сторож 2,5 с / 1 с. `last-shown-version` пишет только Rust, после показа пульта. Ошибка и таймаут — `fail` за 300 мс, версию не пишут. Ранний `port-busy` по-прежнему без загрузки. Схема `@tinybots/schema` осталась 0.3.6.
