@@ -61,6 +61,7 @@ export type TurnOk = {
   text?: string
   recipient?: string
   channel?: 'api'
+  tools?: string[]
 }
 
 export type TurnFail = {
@@ -144,7 +145,7 @@ function replyOf(config: LauncherConfig, projectId: string | undefined, chatId: 
   return config.economy.defaults.reply_limit
 }
 
-type Spoken = LlmResult & { proposalId?: string | null }
+type Spoken = LlmResult & { proposalId?: string | null; tools?: string[] }
 
 async function speak(
   root: string,
@@ -261,7 +262,7 @@ async function speak(
   const text = loop.proposalId && !loop.text.includes(loop.proposalId)
     ? `${loop.text}\nпредложение ${loop.proposalId}`
     : loop.text
-  return { ok: true, text, usage: loop.usage, toolCalls: [], proposalId: loop.proposalId }
+  return { ok: true, text, usage: loop.usage, toolCalls: [], proposalId: loop.proposalId, tools: loop.tools }
 }
 
 export async function deliverChat(input: {
@@ -317,12 +318,14 @@ export async function deliverChat(input: {
       await writeChat(ready.dataDir, thread, messages, ready.now)
     }
     await addUsage(ready.dataDir, bot.api_key_env, spoken.usage, ready.now)
+    const tools = spoken.tools?.filter((name) => name.length > 0) ?? []
     return {
       ok: true,
       reply,
       usage_label: usageLabel(ready.dataDir, bot.api_key_env) ?? 'нет данных',
       note: 'none',
       messages: thread ? readChat(ready.dataDir, thread).messages : messages,
+      ...(tools.length > 0 ? { tools } : {}),
     }
   })
 }

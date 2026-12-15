@@ -39,6 +39,9 @@ function fromTurn(result: TurnResult): HttpReply {
   if (result.channel !== undefined) {
     body.channel = result.channel
   }
+  if (result.tools && result.tools.length > 0) {
+    body.tools = result.tools
+  }
   return { status: 200, body }
 }
 
