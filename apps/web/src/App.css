@@ -463,8 +463,14 @@ h3 { font-size: 13px; margin: 12px 0 4px; }
 .api-chat { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .api-log { max-height: 220px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
 .api-line { margin: 0; white-space: pre-wrap; }
+.api-line.is-bot { border-left: 3px solid transparent; border-radius: 8px; padding: 6px 8px 6px 10px; }
 .api-form { display: flex; gap: 8px; }
 .api-form input { flex: 1; min-width: 0; }
+.th-lead { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.member-row { display: flex; align-items: center; gap: 8px; }
+.tb-av3d-slot { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; position: relative; }
+.tb-av3d { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
+.tb-av-still .tb-av2, .tb-av-still .tb-av2 * { animation: none !important; }
 
 @media (prefers-reduced-motion: no-preference) {
   .merge-dialog { transform: translateY(0); transition: transform var(--dur), opacity var(--dur); }

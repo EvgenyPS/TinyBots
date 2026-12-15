@@ -28,6 +28,7 @@ export type LoopResult = {
   text: string
   usage: TokenUsage | null
   proposalId: string | null
+  tools: string[]
 } | {
   ok: false
   error: string
@@ -138,6 +139,7 @@ export async function runToolLoop(input: {
   let calls = 0
   let output = 0
   let proposalId: string | null = null
+  const used: string[] = []
   const reads = new Map<string, ReadMemo>()
   try {
     while (requests < MODEL_REQUEST_LIMIT) {
@@ -168,7 +170,7 @@ export async function runToolLoop(input: {
       }
       usage = addUsage(usage, spoken.usage)
       if (spoken.toolCalls.length === 0) {
-        return { ok: true, text: spoken.text, usage, proposalId }
+        return { ok: true, text: spoken.text, usage, proposalId, tools: used }
       }
       messages.push({
         role: 'assistant',
@@ -177,9 +179,10 @@ export async function runToolLoop(input: {
       })
       for (const call of spoken.toolCalls) {
         if (calls >= TOOL_CALL_LIMIT || output >= TOOL_OUTPUT_LIMIT) {
-          return finishLimit(input, messages, tools, usage, requests, calls >= TOOL_CALL_LIMIT ? 'больше 16 вызовов' : 'вывод больше 256 КиБ', deadline.signal, sleep, input.contextLimit, input.responseFormat)
+          return finishLimit(input, messages, tools, usage, requests, calls >= TOOL_CALL_LIMIT ? 'больше 16 вызовов' : 'вывод больше 256 КиБ', deadline.signal, sleep, input.contextLimit, input.responseFormat, used)
         }
         calls += 1
+        used.push(call.name)
         let raw: string
         try {
           const channel = input.channel
@@ -197,7 +200,7 @@ export async function runToolLoop(input: {
         const shown = `${TOOL_DATA_MARK}\n${maskToolText(redact(raw))}`
         output += Buffer.byteLength(shown)
         if (output > TOOL_OUTPUT_LIMIT) {
-          return finishLimit(input, messages, tools, usage, requests, 'вывод больше 256 КиБ', deadline.signal, sleep, input.contextLimit, input.responseFormat)
+          return finishLimit(input, messages, tools, usage, requests, 'вывод больше 256 КиБ', deadline.signal, sleep, input.contextLimit, input.responseFormat, used)
         }
         const made = raw.includes('"id":"') ? /"id":"([a-z0-9-]{1,64})"/.exec(raw) : null
         if (made?.[1] && raw.includes('"ok":true') && call.name === 'propose_patch') {
@@ -232,6 +235,7 @@ async function finishLimit(
   sleep: (ms: number) => Promise<void>,
   contextLimit?: number,
   responseFormat?: ResponseFormat,
+  used: string[] = [],
 ): Promise<LoopResult> {
   if (requests >= MODEL_REQUEST_LIMIT) {
     return { ok: false, error: 'limit', message: `Ход остановлен: ${reason}.`, usage }
@@ -261,6 +265,7 @@ async function finishLimit(
     text: spoken.text || `Ход остановлен: ${reason}.`,
     usage: addUsage(usage, spoken.usage),
     proposalId: null,
+    tools: used,
   }
 }
 

@@ -8,7 +8,10 @@
  * Записка старше порога уже помечена сервером: здесь только серый цвет и слово «устарело».
  */
 
+import { BORED_AFTER_MS, DONE_HOLD_MS, visibleState, type BotEvent } from '../avatars3d/state-for-event'
+import type { Avatar3dState } from '../avatars3d/states'
 import { ApiChat } from './api-chat'
+import { ChatAvatar } from './chat-avatar'
 import { BriefPanel } from './brief-panel'
 import { DocsPanel } from './docs-panel'
 import { FilesPanel } from './files-panel'
@@ -40,6 +43,8 @@ type Bot = {
   usage_label?: string | null
   project_tools?: 'off' | 'read' | 'propose' | null
   apply_mode?: 'git' | 'files' | null
+  avatar_id?: string | null
+  avatar_color?: string | null
 }
 type Project = {
   id: string
@@ -359,6 +364,8 @@ export function Dashboard() {
   const [listOpen, setListOpen] = useState(false)
   const [notice, setNotice] = useState<'applied' | 'rejected' | 'reverted' | null>(null)
   const [theme, setTheme] = useState<'dark' | 'light'>('dark')
+  const [live, setLive] = useState<{ event: BotEvent; at: number }>({ event: { kind: 'idle' }, at: Date.now() })
+  const [faceNow, setFaceNow] = useState(() => Date.now())
   const [toast, setToast] = useState<string | null>(null)
   const [revertOpen, setRevertOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -371,6 +378,27 @@ export function Dashboard() {
     setTheme(next)
     document.documentElement.dataset.theme = next
   }, [])
+
+  useEffect(() => {
+    const at = Date.now()
+    setLive({ event: { kind: 'idle' }, at })
+    setFaceNow(at)
+  }, [chatId])
+
+  useEffect(() => {
+    const quiet = live.event.kind === 'idle' || live.event.kind === 'quiet'
+    if (live.event.kind !== 'done' && !quiet) {
+      return
+    }
+    const limit = live.event.kind === 'done' ? DONE_HOLD_MS : BORED_AFTER_MS
+    const left = limit - (Date.now() - live.at)
+    if (left <= 0) {
+      setFaceNow(Date.now())
+      return
+    }
+    const timer = window.setTimeout(() => setFaceNow(Date.now()), left)
+    return () => window.clearTimeout(timer)
+  }, [live])
 
   useEffect(() => {
     let cancelled = false
@@ -485,6 +513,18 @@ export function Dashboard() {
   const project = data.projects.find((item) => item.id === projectId) ?? null
   const chats = project ? data.chats.filter((chat) => chat.project_id === project.id) : []
   const chat = chats.find((item) => item.id === chatId) ?? null
+  const leadBot = chat ? data.bots.find((bot) => bot.id === chat.lead_id) ?? null : null
+  function faceOf(botId: string): Avatar3dState {
+    const rows = proposals.filter((item) => item.bot_id === botId)
+    const mine = chat?.lead_id === botId
+    return visibleState({
+      event: mine ? live.event : { kind: 'idle' },
+      eventAt: live.at,
+      now: faceNow,
+      confirm: rows.some((item) => item.state === 'proposed'),
+      checkFailed: rows.some((item) => item.ci?.status === 'failed'),
+    })
+  }
   const team = project ? botsForProject(data, project) : []
   const tasks = project ? data.tasks.filter((task) => task.project_id === project.id) : []
   const selected = team.find((bot) => bot.id === botId) ?? null
@@ -875,9 +915,21 @@ export function Dashboard() {
             {chat ? (
               <>
                 <div className="th">
-                  <div>
-                    <div className="k">Чат</div>
-                    <h2>{chat.title}</h2>
+                  <div className="th-lead">
+                    {leadBot?.avatar_id ? (
+                      <ChatAvatar
+                        id={leadBot.avatar_id}
+                        color={leadBot.avatar_color ?? null}
+                        state={faceOf(leadBot.id)}
+                        size={44}
+                        theme={theme}
+                        testId="chat-avatar"
+                      />
+                    ) : null}
+                    <div>
+                      <div className="k">Чат</div>
+                      <h2>{chat.title}</h2>
+                    </div>
                   </div>
                   <button
                     type="button"
@@ -928,14 +980,31 @@ export function Dashboard() {
                     csrf={csrf}
                     projectId={project.id}
                     chatId={chat.id}
+                    theme={theme}
+                    avatarColor={leadBot?.avatar_color ?? null}
                     onDone={() => setTick((n) => n + 1)}
+                    onLive={(event) => setLive({ event, at: Date.now() })}
                   />
                 ) : null}
                 <h3>Участники</h3>
                 <ul className="plain">
-                  {chat.members.map((member) => (
-                    <li key={member.id}>{member.name}</li>
-                  ))}
+                  {chat.members.map((member) => {
+                    const bot = data.bots.find((item) => item.id === member.id)
+                    return (
+                      <li key={member.id} className="member-row">
+                        {bot?.avatar_id ? (
+                          <ChatAvatar
+                            id={bot.avatar_id}
+                            color={bot.avatar_color ?? null}
+                            state={faceOf(member.id)}
+                            size={28}
+                            theme={theme}
+                          />
+                        ) : null}
+                        {member.name}
+                      </li>
+                    )
+                  })}
                 </ul>
                 <h3>Правила чата</h3>
                 <p>{chat.rules.do}</p>

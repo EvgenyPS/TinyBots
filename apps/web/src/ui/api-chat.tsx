@@ -1,11 +1,22 @@
 /**
  * FILE: apps/web/src/ui/api-chat.tsx
- * НАЗНАЧЕНИЕ: переписка со своим ботом в пульте.
- * ВХОД: id бота, токен записи. История приходит с сервера.
- * ВЫХОД: сообщения текстом. HTML и javascript: из ответа не становятся разметкой.
+ * НАЗНАЧЕНИЕ: переписка со своим ботом в пульте и подсветка его реплик.
+ * ВХОД: id бота, токен записи, цвет аватара, тема. История приходит с сервера.
+ * ВЫХОД: сообщения текстом и событие позы для аватара в шапке чата.
+ * HTML и javascript: из ответа не становятся разметкой.
+ * Ход — один JSON. Пока он идёт, поза «думаю»; текст ответа коротко «печатаю», потом «готово».
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { messageChrome } from '../avatars3d/contrast'
+import {
+  DONE_HOLD_MS,
+  faceForTools,
+  stateForEvent,
+  TOOL_HOLD_MS,
+  TYPE_HOLD_MS,
+  type BotEvent,
+} from '../avatars3d/state-for-event'
 
 type Line = { role: 'user' | 'assistant'; text: string }
 
@@ -30,21 +41,49 @@ function linesOf(value: unknown): Line[] {
   return lines
 }
 
+function toolNames(value: unknown): string[] {
+  if (!value || typeof value !== 'object') {
+    return []
+  }
+  const tools = (value as { tools?: unknown }).tools
+  if (!Array.isArray(tools)) {
+    return []
+  }
+  return tools.filter((item): item is string => typeof item === 'string' && item.length > 0)
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, ms)
+  })
+}
+
 export function ApiChat(props: {
   botId: string
   botName: string
   csrf: string
   projectId: string
   chatId: string
+  theme: 'dark' | 'light'
+  avatarColor: string | null
   onDone: () => void
+  onLive: (event: BotEvent) => void
 }) {
   const [lines, setLines] = useState<Line[]>([])
   const [text, setText] = useState('')
   const [usage, setUsage] = useState('нет данных')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const live = useRef(props.onLive)
+  const gen = useRef(0)
+  live.current = props.onLive
+
+  function show(event: BotEvent): void {
+    live.current(event)
+  }
 
   useEffect(() => {
+    show({ kind: 'idle' })
     let cancelled = false
     const query = new URLSearchParams({ bot: props.botId, project: props.projectId, chat: props.chatId })
     fetch(`/api/chat?${query.toString()}`, { cache: 'no-store' })
@@ -73,8 +112,12 @@ export function ApiChat(props: {
     if (message.length === 0 || busy) {
       return
     }
+    const mine = ++gen.current
     setBusy(true)
     setError(null)
+    show({ kind: 'await_token' })
+    setLines((prev) => [...prev, { role: 'user', text: message }])
+    setText('')
     try {
       const res = await fetch('/api/chat', {
         method: 'POST',
@@ -90,24 +133,58 @@ export function ApiChat(props: {
         }),
       })
       const body: unknown = await res.json()
+      if (mine !== gen.current) {
+        return
+      }
       if (body && typeof body === 'object' && (body as { ok?: unknown }).ok === true) {
         setLines(linesOf(body))
         const label = (body as { usage_label?: unknown }).usage_label
         setUsage(typeof label === 'string' ? label : 'нет данных')
-        setText('')
+        setBusy(false)
         props.onDone()
+        const names = toolNames(body)
+        const toolFace = faceForTools(names)
+        if (toolFace) {
+          const name = [...names].reverse().find((item) => stateForEvent({ kind: 'tool', name: item }) === toolFace)
+          if (name) {
+            show({ kind: 'tool', name })
+            await wait(TOOL_HOLD_MS)
+          }
+        }
+        if (mine !== gen.current) {
+          return
+        }
+        show({ kind: 'stream_text' })
+        await wait(TYPE_HOLD_MS)
+        if (mine !== gen.current) {
+          return
+        }
+        show({ kind: 'done' })
+        await wait(DONE_HOLD_MS)
+        if (mine !== gen.current) {
+          return
+        }
+        show({ kind: 'idle' })
         return
       }
       const messageText = body && typeof body === 'object' && typeof (body as { message?: unknown }).message === 'string'
         ? (body as { message: string }).message
         : 'Сообщение не ушло'
       setError(messageText)
+      show({ kind: 'error' })
     } catch {
-      setError('Пульт не ответил')
+      if (mine === gen.current) {
+        setError('Пульт не ответил')
+        show({ kind: 'error' })
+      }
     } finally {
-      setBusy(false)
+      if (mine === gen.current) {
+        setBusy(false)
+      }
     }
   }
+
+  const chrome = messageChrome(props.avatarColor, props.theme)
 
   return (
     <section className="api-chat" data-testid="api-chat" data-bot={props.botId}>
@@ -115,7 +192,19 @@ export function ApiChat(props: {
       <div className="api-log" data-testid="api-chat-log">
         {lines.length === 0 ? <p className="sub">Сообщений пока нет.</p> : null}
         {lines.map((line, index) => (
-          <p key={`${line.role}-${index}`} className="api-line" data-role={line.role}>{line.text}</p>
+          <p
+            key={`${line.role}-${index}`}
+            className={line.role === 'assistant' ? 'api-line is-bot' : 'api-line'}
+            data-role={line.role}
+            data-highlight={line.role === 'assistant' ? '1' : undefined}
+            style={line.role === 'assistant' ? {
+              borderLeftColor: chrome.bar,
+              background: chrome.background,
+              color: chrome.ink,
+            } : undefined}
+          >
+            {line.text}
+          </p>
         ))}
       </div>
       <p className="sub" data-testid="api-usage">{usage}</p>

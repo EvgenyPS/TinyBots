@@ -33,6 +33,8 @@ export type LauncherBot = {
   usage_label: string | null
   project_tools: 'off' | 'read' | 'propose' | null
   apply_mode: 'git' | 'files' | null
+  avatar_id: string | null
+  avatar_color: string | null
 }
 
 export type LauncherProject = {
@@ -313,6 +315,8 @@ export function buildLauncher(root: string, loaded: LoadedConfig, now: Date): La
       usage_label: isApiBot(bot) ? usageLabel(dataDir.dir, bot.api_key_env) : null,
       project_tools: isApiBot(bot) ? bot.project_tools : null,
       apply_mode: isApiBot(bot) ? bot.apply_mode ?? null : null,
+      avatar_id: bot.avatarId ?? null,
+      avatar_color: bot.avatarColor ?? null,
     })),
     chats: config.projects.flatMap((project) =>
       project.chats.map((chat) => ({
